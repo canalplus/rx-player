@@ -29,6 +29,7 @@ import { parseString, readFloat } from "../utils.ts";
 import { generateBaseUrlAttrParser } from "./BaseURL.ts";
 import { generateContentProtectionAttrParser } from "./ContentProtection.ts";
 import { generateLocationAttrParser } from "./Location.ts";
+import { generateContentSteeringAttrParser } from "./ContentSteering.ts";
 import { generatePeriodAttrParser, generatePeriodChildrenParser } from "./Period.ts";
 import { generateSchemeAttrParser } from "./Scheme.ts";
 
@@ -69,6 +70,19 @@ export function generateMPDChildrenParser(
           noop,
           generateLocationAttrParser(location, linearMemory),
         );
+        break;
+      }
+
+      case TagName.ContentSteering: {
+        const contentSteering = { value: "", attributes: {} };
+        mpdChildren.ContentSteering.push(contentSteering);
+
+        const childrenParser = noop; // ContentSteering have no sub-element
+        const attributeParser = generateContentSteeringAttrParser(
+          contentSteering,
+          linearMemory,
+        );
+        parsersStack.pushParsers(nodeId, childrenParser, attributeParser);
         break;
       }
 
