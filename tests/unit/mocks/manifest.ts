@@ -54,6 +54,7 @@ export const DummyManifest = makeMockedClass<Manifest>(
     isDynamic: false,
     isLive: false,
     isLastPeriodKnown: true,
+    chainedManifests: null,
     refreshUrls: [],
     updateUrl: undefined,
     suggestedPresentationDelay: undefined,
