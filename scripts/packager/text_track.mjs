@@ -19,17 +19,46 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
  * Produces one English WebVTT track delivered over UDP.
  *
  * @param {{ text1: number }} ports
+ * @param {"none"|"webvtt"|"ttml"} subtitleFormat
  * @returns {Array<{ sourcePath: string, segmentPrefix: string,
- *                   inputFormat: string, liveWriterMode: string, port: number }>}
+ *                   inputFormat: string, liveWriterMode: string, port: number,
+ *                   playlistName: string, readinessFiles: string[],
+ *                   outputFields: (outputDir: string) => string }>}
  */
-export function createTextTrackAssets(ports) {
+export function createTextTrackAssets(ports, subtitleFormat) {
+  if (subtitleFormat === "none") {
+    return [];
+  }
+
+  const commonAssetData = {
+    sourcePath: `udp://127.0.0.1:${ports.text1}`,
+    inputFormat: "webvtt",
+    liveWriterMode: "webvtt",
+    port: ports.text1,
+    playlistName: "text_en.m3u8",
+  };
+
+  if (subtitleFormat === "ttml") {
+    return [
+      {
+        ...commonAssetData,
+        segmentPrefix: TEXT_TRACK_SEGMENT_PREFIX + "_ttml",
+        readinessFiles: [`${TEXT_TRACK_SEGMENT_PREFIX}_ttml_init.mp4`],
+        outputFields: (outputDir) =>
+          `init_segment=${outputDir}/${TEXT_TRACK_SEGMENT_PREFIX}_ttml_init.mp4,` +
+          `segment_template=${outputDir}/${TEXT_TRACK_SEGMENT_PREFIX}_ttml_$Number$.m4s,` +
+          "output_format=ttml+mp4",
+      },
+    ];
+  }
+
   return [
     {
-      sourcePath: `udp://127.0.0.1:${ports.text1}`,
+      ...commonAssetData,
       segmentPrefix: TEXT_TRACK_SEGMENT_PREFIX + "_vtt",
-      inputFormat: "webvtt",
-      liveWriterMode: "webvtt",
-      port: ports.text1,
+      readinessFiles: [`${TEXT_TRACK_SEGMENT_PREFIX}_vtt_1.vtt`],
+      outputFields: (outputDir) =>
+        `segment_template=${outputDir}/${TEXT_TRACK_SEGMENT_PREFIX}_vtt_$Number$.vtt`,
     },
   ];
 }

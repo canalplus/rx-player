@@ -11,6 +11,8 @@ export const DEFAULT_SEGMENT_DURATION = 3;
 export const DEFAULT_FRAME_RATE = 30;
 export const DEFAULT_TIMESHIFT_BUFFER_DEPTH = 180;
 export const DEFAULT_BASE_PORT = 8881;
+export const DEFAULT_MEDIA_FORMAT = "fmp4";
+export const DEFAULT_SUBTITLE_FORMAT = "none";
 
 // Text track constants
 
@@ -42,10 +44,14 @@ export const WHITE = "\x1b[37m";
 
 /** Regex patterns that match every file this script can produce. */
 export const ARTIFACT_PATTERNS = [
-  /^manifest\.mpd$/,
+  /^master\.m3u8$/,
+  /^.+\.m3u8$/,
   /^.+_init\.mp4$/,
   /^.+_\d+\.m4s$/,
   /^.+_\d+\.mp4$/,
+  /^.+_\d+\.ts$/,
+  /^.+_\d+\.aac$/,
+  /^.+_\d+\.vtt$/,
   /^source_subtitles\.(vtt|ttml)$/,
   /^live_subtitles\.vtt$/,
 ];
@@ -58,10 +64,11 @@ export const DEFAULT_CONFIG = {
   frameRate: DEFAULT_FRAME_RATE,
   timeshiftBufferDepth: DEFAULT_TIMESHIFT_BUFFER_DEPTH,
   basePort: DEFAULT_BASE_PORT,
+  mediaFormat: DEFAULT_MEDIA_FORMAT,
+  subtitleFormat: DEFAULT_SUBTITLE_FORMAT,
   noConfirm: false,
   shakaPath: "",
   outputDir: "",
   keyId: "",
   key: "",
-  hasTextTrack: false,
 };

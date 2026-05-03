@@ -3,7 +3,7 @@
 /**
  * main.mjs
  * ------
- * Command-line entry point for the live DASH packager.
+ * Command-line entry point for the live HLS packager.
  *
  * Parses argv, builds a config object, registers signal handlers, then
  * delegates to packageLiveContent().
@@ -26,6 +26,8 @@ import {
   DEFAULT_FRAME_RATE,
   DEFAULT_TIMESHIFT_BUFFER_DEPTH,
   DEFAULT_BASE_PORT,
+  DEFAULT_MEDIA_FORMAT,
+  DEFAULT_SUBTITLE_FORMAT,
 } from "./constants.mjs";
 import { isPositiveInteger, isValidPort, sanitizeDirPath } from "./utils.mjs";
 import { getMaxNbPortsUsed } from "./ports.mjs";
@@ -135,6 +137,26 @@ for (let i = 0; i < args.length; i++) {
       break;
     }
 
+    case "--media-format": {
+      const { value, nextIndex } = requireNextArg(arg, i);
+      if (value !== "mpegts" && value !== "fmp4") {
+        panic('--media-format must be either "mpegts" or "fmp4".');
+      }
+      configObj.mediaFormat = value;
+      i = nextIndex;
+      break;
+    }
+
+    case "--subtitle-format": {
+      const { value, nextIndex } = requireNextArg(arg, i);
+      if (value !== "none" && value !== "webvtt" && value !== "ttml") {
+        panic('--subtitle-format must be "none", "webvtt", or "ttml".');
+      }
+      configObj.subtitleFormat = value;
+      i = nextIndex;
+      break;
+    }
+
     case "--no-confirmation":
       configObj.noConfirm = true;
       break;
@@ -142,10 +164,6 @@ for (let i = 0; i < args.length; i++) {
     case "--encrypted":
       configObj.keyId = DEFAULT_KID;
       configObj.key = DEFAULT_KEY;
-      break;
-
-    case "--enable-text-track":
-      configObj.hasTextTrack = true;
       break;
 
     case "--help":
@@ -185,7 +203,7 @@ function displayHelp() {
 content_packager.mjs
 ------------------------
 
-This script creates and packages a live DASH content from scratch by relying on
+This script creates and packages a live HLS content from scratch by relying on
 \`ffmpeg\` (which has to be installed locally) and the shaka-packager (which
 will be downloaded if not found locally in a directory called \`tmp\`).
 
@@ -210,15 +228,20 @@ Options:
                                       absolute or a relative path.
                                       Defaults to '<repo-root>/tmp/testcontents/live'.
 
+  --media-format <format>             HLS media output format.
+                                      Accepted values: 'mpegts', 'fmp4'.
+                                      Defaults to ${DEFAULT_MEDIA_FORMAT}.
+
+  --subtitle-format <format>          HLS subtitle output format.
+                                      Accepted values: 'none', 'webvtt', 'ttml'.
+                                      Defaults to ${DEFAULT_SUBTITLE_FORMAT}.
+
   --no-confirmation                   Never ask for confirmation; validate all prompts.
                                       Intended for automated scripts.
 
   --encrypted                         Encrypt all video and audio with the same key.
                                         key_id = ${DEFAULT_KID}
                                         key    = ${DEFAULT_KEY}
-
-  --enable-text-track                 Add text track AdaptationSet to the content with placeholder cues.
-                                      Disabled by default.
 
   --base-port <port>                  Base UDP port number where media encoded by ffmpeg will
                                       be communicated to the shaka-packager.

@@ -38,24 +38,27 @@ import {
  * @property {number}  fragmentDuration      - Fragment duration in seconds.
  * @property {number}  frameRate             - Video frame rate in fps.
  * @property {number}  timeshiftBufferDepth  - DVR window depth in seconds.
+ * @property {"mpegts"|"fmp4"} mediaFormat   - HLS media output format.
+ * @property {"none"|"webvtt"|"ttml"} subtitleFormat - HLS subtitle output format.
  * @property {string}  [shakaPath]           - Explicit path to the shaka-packager binary.
- * @property {boolean} hasTextTrack          - Whether to include a text AdaptationSet.
  * @property {string}  tmpDir                - Directory used to cache the shaka binary.
  * @property {string}  scriptDir             - Directory containing install_shaka_packager.sh.
  */
 
 /**
- * Create and package a live DASH stream.
+ * Create and package a live HLS stream.
  *
- * Orchestrates ffmpeg (media encoding) and shaka-packager (DASH segmentation),
- * optionally with a synthetic WebVTT text track.  Runs until interrupted or
- * until one of the child processes exits unexpectedly.
+ * Orchestrates ffmpeg (media encoding) and shaka-packager (HLS segmentation),
+ * optionally with a synthetic WebVTT text source converted by Shaka to the
+ * configured subtitle format. Runs until interrupted or until one of the
+ * child processes exits unexpectedly.
  *
  * @param {PackageConfig} config
  * @returns {Promise<void>}
  */
 export async function packageLiveContent(config) {
   validateEncryptionKeys(config);
+  validateFormatConfig(config);
 
   const { ok: portRangeOk, conflictDetected: portConflictDetected } = checkPortRange(
     config.basePort,
@@ -89,7 +92,7 @@ export async function packageLiveContent(config) {
   cleanupMediaFiles(config.outputDir);
   ensureOutputDir(config);
 
-  const textTrackAssets = config.hasTextTrack ? createTextTrackAssets(ports) : [];
+  const textTrackAssets = createTextTrackAssets(ports, config.subtitleFormat);
 
   const shakaArgs = buildShakaArgs(config, ports, textTrackAssets);
 
@@ -109,7 +112,7 @@ export async function packageLiveContent(config) {
       ports.audio1,
       ports.audio2,
       ports.audio3,
-      ...(config.hasTextTrack ? [ports.text1] : []),
+      ...(textTrackAssets.length > 0 ? [ports.text1] : []),
     ];
     await waitForShakaReady(portsToWait);
 
@@ -163,6 +166,22 @@ function validateEncryptionKeys(config) {
 /**
  * @param {PackageConfig} config
  */
+function validateFormatConfig(config) {
+  if (config.mediaFormat !== "mpegts" && config.mediaFormat !== "fmp4") {
+    throw new Error(`Unsupported media format: ${config.mediaFormat}`);
+  }
+  if (
+    config.subtitleFormat !== "none" &&
+    config.subtitleFormat !== "webvtt" &&
+    config.subtitleFormat !== "ttml"
+  ) {
+    throw new Error(`Unsupported subtitle format: ${config.subtitleFormat}`);
+  }
+}
+
+/**
+ * @param {PackageConfig} config
+ */
 function ensureOutputDir(config) {
   try {
     mkdirSync(config.outputDir, { recursive: true });
@@ -206,14 +225,24 @@ async function checkIfOutputContainsMediaFiles(outputDir, noConfirm) {
 function buildShakaArgs(config, ports, textTrackAssets) {
   const out = config.outputDir;
 
-  const streamArgs = [
-    `in=udp://127.0.0.1:${ports.p720},stream=video,init_segment=${out}/h264_720p_init.mp4,segment_template=${out}/h264_720p_$Number$.m4s`,
-    `in=udp://127.0.0.1:${ports.p480},stream=video,init_segment=${out}/h264_480p_init.mp4,segment_template=${out}/h264_480p_$Number$.m4s`,
-    `in=udp://127.0.0.1:${ports.p360},stream=video,init_segment=${out}/h264_360p_init.mp4,segment_template=${out}/h264_360p_$Number$.m4s`,
-    `in=udp://127.0.0.1:${ports.audio1},stream=audio,init_segment=${out}/audio_eng_init.mp4,segment_template=${out}/audio_eng_$Number$.m4s`,
-    `in=udp://127.0.0.1:${ports.audio2},stream=audio,init_segment=${out}/audio_fra_init.mp4,segment_template=${out}/audio_fra_$Number$.m4s`,
-    `in=udp://127.0.0.1:${ports.audio3},stream=audio,init_segment=${out}/audio_arm_init.mp4,segment_template=${out}/audio_arm_$Number$.m4s`,
-  ];
+  const streamArgs =
+    config.mediaFormat === "fmp4"
+      ? [
+          `in=udp://127.0.0.1:${ports.p720},stream=video,init_segment=${out}/h264_720p_init.mp4,segment_template=${out}/h264_720p_$Number$.m4s,playlist_name=h264_720p.m3u8,iframe_playlist_name=h264_720p_iframe.m3u8`,
+          `in=udp://127.0.0.1:${ports.p480},stream=video,init_segment=${out}/h264_480p_init.mp4,segment_template=${out}/h264_480p_$Number$.m4s,playlist_name=h264_480p.m3u8,iframe_playlist_name=h264_480p_iframe.m3u8`,
+          `in=udp://127.0.0.1:${ports.p360},stream=video,init_segment=${out}/h264_360p_init.mp4,segment_template=${out}/h264_360p_$Number$.m4s,playlist_name=h264_360p.m3u8,iframe_playlist_name=h264_360p_iframe.m3u8`,
+          `in=udp://127.0.0.1:${ports.audio1},stream=audio,init_segment=${out}/audio_eng_init.mp4,segment_template=${out}/audio_eng_$Number$.m4s,playlist_name=audio_eng.m3u8,hls_group_id=audio,hls_name=English`,
+          `in=udp://127.0.0.1:${ports.audio2},stream=audio,init_segment=${out}/audio_fra_init.mp4,segment_template=${out}/audio_fra_$Number$.m4s,playlist_name=audio_fra.m3u8,hls_group_id=audio,hls_name=French`,
+          `in=udp://127.0.0.1:${ports.audio3},stream=audio,init_segment=${out}/audio_arm_init.mp4,segment_template=${out}/audio_arm_$Number$.m4s,playlist_name=audio_arm.m3u8,hls_group_id=audio,hls_name=Armenian`,
+        ]
+      : [
+          `in=udp://127.0.0.1:${ports.p720},stream=video,segment_template=${out}/h264_720p_$Number$.ts,playlist_name=h264_720p.m3u8,iframe_playlist_name=h264_720p_iframe.m3u8`,
+          `in=udp://127.0.0.1:${ports.p480},stream=video,segment_template=${out}/h264_480p_$Number$.ts,playlist_name=h264_480p.m3u8,iframe_playlist_name=h264_480p_iframe.m3u8`,
+          `in=udp://127.0.0.1:${ports.p360},stream=video,segment_template=${out}/h264_360p_$Number$.ts,playlist_name=h264_360p.m3u8,iframe_playlist_name=h264_360p_iframe.m3u8`,
+          `in=udp://127.0.0.1:${ports.audio1},stream=audio,segment_template=${out}/audio_eng_$Number$.aac,playlist_name=audio_eng.m3u8,hls_group_id=audio,hls_name=English`,
+          `in=udp://127.0.0.1:${ports.audio2},stream=audio,segment_template=${out}/audio_fra_$Number$.aac,playlist_name=audio_fra.m3u8,hls_group_id=audio,hls_name=French`,
+          `in=udp://127.0.0.1:${ports.audio3},stream=audio,segment_template=${out}/audio_arm_$Number$.aac,playlist_name=audio_arm.m3u8,hls_group_id=audio,hls_name=Armenian`,
+        ];
 
   const textArgs = buildTextTrackShakaArgs(textTrackAssets, out).reverse();
 
@@ -226,8 +255,10 @@ function buildShakaArgs(config, ports, textTrackAssets) {
     String(config.segmentDuration),
     "--fragment_duration",
     String(config.fragmentDuration),
-    "--mpd_output",
-    `${out}/manifest.mpd`,
+    "--hls_playlist_type",
+    "LIVE",
+    "--hls_master_playlist_output",
+    `${out}/master.m3u8`,
   ];
 
   const encryptionArgs = config.keyId
@@ -245,16 +276,16 @@ function buildShakaArgs(config, ports, textTrackAssets) {
 }
 
 /**
- * Wait until each text-track's init segment has been written to disk, or
- * reject after the standard shaka startup timeout.
+ * Wait until each text-track's first expected output file has been written to
+ * disk, or reject after the standard shaka startup timeout.
  *
  * @param {string} outputDir
  * @param {ReturnType<import("./text_track.mjs").createTextTrackAssets>} textTrackAssets
  * @returns {Promise<void>}
  */
 export async function waitForTextTracksReady(outputDir, textTrackAssets) {
-  const expectedFiles = textTrackAssets.map((asset) =>
-    resolve(outputDir, `${asset.segmentPrefix}_init.mp4`),
+  const expectedFiles = textTrackAssets.flatMap((asset) =>
+    asset.readinessFiles.map((fileName) => resolve(outputDir, fileName)),
   );
 
   const deadline = Date.now() + SHAKA_STARTUP_TIMEOUT_MS;
@@ -266,7 +297,7 @@ export async function waitForTextTracksReady(outputDir, textTrackAssets) {
   }
 
   throw new Error(
-    `Timed out waiting for text track initialization segments: ${expectedFiles.join(", ")}`,
+    `Timed out waiting for text track output files: ${expectedFiles.join(", ")}`,
   );
 }
 
@@ -282,7 +313,7 @@ export function buildTextTrackShakaArgs(textTrackAssets, outputDir) {
     (asset) =>
       `in=${asset.sourcePath},stream=text,input_format=${asset.inputFormat},` +
       `language=${TEXT_TRACK_LANGUAGE},` +
-      `init_segment=${outputDir}/${asset.segmentPrefix}_init.mp4,` +
-      `segment_template=${outputDir}/${asset.segmentPrefix}_$Number$.m4s`,
+      `playlist_name=${asset.playlistName},hls_group_id=text,hls_name=English,` +
+      asset.outputFields(outputDir),
   );
 }

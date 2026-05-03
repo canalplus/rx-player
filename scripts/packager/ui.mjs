@@ -64,7 +64,7 @@ export async function showConfigAndConfirm(
   portConflictDetected,
 ) {
   console.log();
-  console.log(`${BOLD}${WHITE}🎬 Live DASH Content Generation Configuration${RESET}`);
+  console.log(`${BOLD}${WHITE}🎬 Live HLS Content Generation Configuration${RESET}`);
   console.log();
   console.log(
     "┌─────────────────────────────┬──────────────────────────────────────────┐",
@@ -75,7 +75,9 @@ export async function showConfigAndConfirm(
   tableRow("Fragment Duration", `${config.fragmentDuration} seconds`, GREEN);
   tableRow("Frame Rate", `${config.frameRate} fps`, BLUE);
   tableRow("Timeshift Buffer Depth", `${config.timeshiftBufferDepth} seconds`, YELLOW);
-  if (config.hasTextTrack) {
+  tableRow("Media Format", config.mediaFormat, GREEN);
+  tableRow("Subtitle Format", config.subtitleFormat, GREEN);
+  if (config.subtitleFormat !== "none") {
     tableRow("Text Track Language", TEXT_TRACK_LANGUAGE, GREEN);
     tableRow("Text Cue Label", TEXT_TRACK_LABEL, GREEN);
   }
@@ -83,7 +85,7 @@ export async function showConfigAndConfirm(
   tableSep();
   tableRow("Shaka-packager command", shakaCmd, BLUE);
 
-  const lastUsedPort = getLastUsedPort(ports, config.hasTextTrack);
+  const lastUsedPort = getLastUsedPort(ports, config.subtitleFormat !== "none");
   const portLabel = portConflictDetected
     ? `${ports.base}-${lastUsedPort} (UDP) - Conflict detected`
     : `${ports.base}-${lastUsedPort} (UDP)`;
@@ -91,7 +93,7 @@ export async function showConfigAndConfirm(
   tableSep();
 
   tableRow("Output Directory", config.outputDir, GREEN);
-  tableRow("Output Manifest", `${config.outputDir}/manifest.mpd`, GREEN);
+  tableRow("Output Manifest", `${config.outputDir}/master.m3u8`, GREEN);
 
   tableSep();
 
