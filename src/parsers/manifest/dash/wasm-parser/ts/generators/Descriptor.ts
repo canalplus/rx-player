@@ -53,7 +53,7 @@ export function generateDescriptorAttrParser(
   };
 }
 
-function generateUrlQueryInfoAttrParser(
+export function generateUrlQueryInfoAttrParser(
   attributes: IUrlQueryInfoIntermediateRepresentation["attributes"],
   linearMemory: WebAssembly.Memory,
 ): IAttributeParser {
@@ -75,6 +75,20 @@ function generateUrlQueryInfoAttrParser(
       case AttributeName.UseMpdUrlQuery:
         attributes.useMpdUrlQuery =
           new DataView(linearMemory.buffer).getUint8(ptr) !== 0;
+        break;
+      case AttributeName.HeaderParamSource:
+        attributes.headerParamSource = parseString(
+          linearMemory.buffer,
+          ptr,
+          len,
+        );
+        break;
+      case AttributeName.SameOriginOnly:
+        attributes.sameOriginOnly =
+          new DataView(linearMemory.buffer).getUint8(ptr) !== 0;
+        break;
+      case AttributeName.Header:
+        attributes.header = parseString(linearMemory.buffer, ptr, len);
         break;
     }
   };
