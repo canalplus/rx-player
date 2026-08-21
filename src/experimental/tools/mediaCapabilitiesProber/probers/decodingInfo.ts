@@ -48,7 +48,6 @@ export default async function probeDecodingInfos(
     config.video.contentType !== undefined &&
     config.video.contentType.length > 0 &&
     config.video.framerate !== undefined &&
-    config.video.framerate.length > 0 &&
     config.video.height !== undefined &&
     config.video.width !== undefined;
 
