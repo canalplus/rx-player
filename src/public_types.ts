@@ -317,6 +317,8 @@ export interface IRepresentationFilterRepresentation {
   frameRate?: number | undefined;
   /** If the track is HDR, gives the HDR characteristics of the content */
   hdrInfo?: IHDRInformation | undefined;
+  /** If the track is Spatial Audio */
+  isSpatialAudio?: boolean | undefined;
   /**
    * Encryption information linked to this content.
    * If set to an Object, the Representation is known to be encrypted.
