@@ -104,6 +104,9 @@ export interface IEnvDetector {
    * If `true`, we're on Samsung's own browser application
    * TODO: see how to merge it with either of the previous ones */
   readonly isSamsungBrowser: boolean;
+
+  /** If `true`, the browser is running on Windows. */
+  readonly isWindows: boolean;
 }
 
 /** Object giving information on the current environment where the RxPlayer runs. */
@@ -113,6 +116,7 @@ const EnvDetector = {
   browser: BROWSERS.Other as (typeof BROWSERS)[keyof typeof BROWSERS],
   device: DEVICES.Other as (typeof DEVICES)[keyof typeof DEVICES],
   isSamsungBrowser: false,
+  isWindows: false,
 };
 
 resetEnvironment();
@@ -124,6 +128,8 @@ resetEnvironment();
  * This method should only be relied on by tests.
  * @param {number} browser
  * @param {number} device
+ * @param {boolean} isSamsungBrowser
+ * @param {boolean} isWindows
  * @returns {function} - Function allowing to reset the `EnvDetector`'s actual
  * properties.
  */
@@ -131,10 +137,12 @@ export function mockEnvironment(
   browser: (typeof BROWSERS)[keyof typeof BROWSERS],
   device: (typeof DEVICES)[keyof typeof DEVICES],
   isSamsungBrowser: boolean = false,
+  isWindows: boolean = false,
 ): () => void {
   EnvDetector.browser = browser;
   EnvDetector.device = device;
   EnvDetector.isSamsungBrowser = isSamsungBrowser;
+  EnvDetector.isWindows = isWindows;
   return resetEnvironment;
 }
 
@@ -148,6 +156,14 @@ function resetEnvironment(): void {
   if (isNode) {
     return;
   }
+
+  const userAgentData = (
+    navigator as Navigator & { userAgentData?: { platform: string } }
+  ).userAgentData;
+  EnvDetector.isWindows =
+    userAgentData !== undefined
+      ? userAgentData.platform === "Windows"
+      : /^Win/.test(navigator.platform);
 
   // 1 - Find out browser between IE/Edge Legacy/Edge Chromium/Firefox/Safari
 

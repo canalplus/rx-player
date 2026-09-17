@@ -38,6 +38,7 @@ import createOrLoadSession from "./create_or_load_session.ts";
 import type { ICodecSupportList } from "./find_key_system.ts";
 import type { IMediaKeysInfos } from "./get_media_keys.ts";
 import initMediaKeys from "./init_media_keys.ts";
+import initializeMediaKeys from "./initialize_media_keys.ts";
 import type { IKeyUpdateValue } from "./session_events_listener.ts";
 import SessionEventsListener, {
   BlacklistedSessionError,
@@ -263,6 +264,39 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
     const { mediaElement, mediaKeysInfo } = this._stateData.data;
     const { options, mediaKeys, mediaKeySystemAccess, stores, askedConfiguration } =
       mediaKeysInfo;
+    const setConfiguredServerCertificate = async (): Promise<void> => {
+      if (isNullOrUndefined(options.serverCertificate)) {
+        return;
+      }
+      const result = await setServerCertificate(
+        mediaKeys,
+        options.serverCertificate,
+        mediaKeySystemAccess,
+      );
+      if (result.type === "error") {
+        this.trigger("warning", result.value);
+      } else if (result.type === "not-supported") {
+        log.warn("DRM", "Server certificate is not supported by the current MediaKeys.");
+      }
+    };
+    let configuredServerCertificatePromise: Promise<void> | null = null;
+    if (mediaKeysInfo.shouldInitializeBeforeAttachment) {
+      if (isNullOrUndefined(options.serverCertificate)) {
+        // Intentionally do not await the probe. Calling the API before
+        // attachment is enough to trigger CDM initialization, and playback can
+        // recover once that initialization completes.
+        initializeMediaKeys(mediaKeys).catch((error: unknown) => {
+          log.warn(
+            "DRM",
+            "Unexpected MediaKeys initialization probe error",
+            error instanceof Error ? error : "",
+          );
+        });
+      } else {
+        configuredServerCertificatePromise = setConfiguredServerCertificate();
+      }
+    }
+
     const shouldDisableLock = options.disableMediaKeysAttachmentLock === true;
 
     if (shouldDisableLock) {
@@ -300,21 +334,10 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
         }
         this._stateData.isMediaKeysAttached = MediaKeyAttachmentStatus.Attached;
 
-        const { serverCertificate } = options;
-        if (!isNullOrUndefined(serverCertificate)) {
-          const resSsc = await setServerCertificate(
-            mediaKeys,
-            serverCertificate,
-            mediaKeySystemAccess,
-          );
-          if (resSsc.type === "error") {
-            this.trigger("warning", resSsc.value);
-          } else if (resSsc.type === "not-supported") {
-            log.warn(
-              "DRM",
-              "Server certificate is not supported by the current MediaKeys.",
-            );
-          }
+        if (configuredServerCertificatePromise !== null) {
+          await configuredServerCertificatePromise;
+        } else if (!mediaKeysInfo.shouldInitializeBeforeAttachment) {
+          await setConfiguredServerCertificate();
         }
 
         if (this._isStopped()) {

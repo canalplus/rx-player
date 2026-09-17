@@ -21,6 +21,7 @@ import type {
 } from "../../compat/browser_compatibility_types.ts";
 import canReuseMediaKeys from "../../compat/can_reuse_media_keys.ts";
 import type { IEmeApiImplementation } from "../../compat/eme/index.ts";
+import shouldInitializeMediaKeys from "../../compat/should_initialize_media_keys.ts";
 import { EncryptedMediaError } from "../../errors/index.ts";
 import log from "../../log.ts";
 import type { IKeySystemOption } from "../../public_types.ts";
@@ -68,6 +69,8 @@ export interface IMediaKeysInfos {
   options: IKeySystemOption;
   /** The codecs support */
   codecSupport: ICodecSupportList;
+  /** Whether the CDM should be initialized before attaching the MediaKeys. */
+  shouldInitializeBeforeAttachment: boolean;
 }
 
 /**
@@ -101,6 +104,9 @@ export default async function getMediaKeysInfos(
   }
 
   const { options, mediaKeySystemAccess, askedConfiguration, codecSupport } = evt.value;
+  const shouldInitializeBeforeAttachment = shouldInitializeMediaKeys(
+    mediaKeySystemAccess.keySystem,
+  );
   const currentState = await MediaKeysAttacher.getAttachedMediaKeysState(mediaElement);
   const persistentSessionsStore = createPersistentSessionsStorage(options);
 
@@ -128,6 +134,7 @@ export default async function getMediaKeysInfos(
         stores: { loadedSessionsStore, persistentSessionsStore },
         options,
         codecSupport,
+        shouldInitializeBeforeAttachment,
       };
     }
   }
@@ -142,6 +149,7 @@ export default async function getMediaKeysInfos(
     stores: { loadedSessionsStore, persistentSessionsStore },
     options,
     codecSupport,
+    shouldInitializeBeforeAttachment,
   };
 }
 
