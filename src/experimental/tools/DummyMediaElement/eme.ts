@@ -447,6 +447,8 @@ export class DummyMediaKeySession
         if (psshInfo !== null) {
           switch (psshInfo.systemId) {
             case undefined:
+              // TODO: Should this accept nonempty version-1 PSSH key ID lists?
+              // The current condition ignores them.
               if (psshInfo.kids.length === 0) {
                 keyIds = psshInfo.kids;
               }
@@ -1015,21 +1017,21 @@ export function getPlayReadyKIDFromPssh(buf: Uint8Array, baseOffset: number): st
  * are encountered.
  */
 function splitPsshBoxes(data: Uint8Array): Uint8Array[] {
-  let i = 0;
+  let remaining = data;
   const psshBoxes: Uint8Array[] = [];
-  while (i < data.length) {
+  while (remaining.length > 0) {
     let psshOffsets;
     try {
-      psshOffsets = getBoxOffsets(data, 0x70737368 /* pssh */);
+      psshOffsets = getBoxOffsets(remaining, 0x70737368 /* pssh */);
     } catch {
       return psshBoxes;
     }
     if (psshOffsets === null) {
       return psshBoxes;
     }
-    const pssh = sliceUint8array(data, psshOffsets[0], psshOffsets[2]);
+    const pssh = sliceUint8array(remaining, psshOffsets[0], psshOffsets[2]);
     psshBoxes.push(pssh);
-    i = psshOffsets[2];
+    remaining = remaining.subarray(psshOffsets[2]);
   }
   return psshBoxes;
 }
