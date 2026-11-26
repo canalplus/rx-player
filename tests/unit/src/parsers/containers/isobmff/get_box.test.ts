@@ -429,9 +429,9 @@ describe("isobmff - getUuidContent", () => {
   });
 
   it("should return undefined when uuid header is present but the 16-byte id cannot fit in the buffer", () => {
-    // Build a box that claims to be uuid but is too short to hold its 16-byte identifier
+    // The declared header is valid, but the buffer is incomplete.
     const buf = new Uint8Array(16);
-    writeBe4(buf, 0, 16);
+    writeBe4(buf, 0, 24);
     writeBe4(buf, 4, UUID);
     // Only 8 bytes remain — not enough for the full 16-byte uuid identifier
     expect(getUuidContent(buf, ID1, ID2, ID3, ID4)).toBeUndefined();
