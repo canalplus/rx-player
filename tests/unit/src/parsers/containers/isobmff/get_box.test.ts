@@ -447,3 +447,413 @@ describe("isobmff - getUuidContent", () => {
     expect(Array.from(result)).toEqual([0x11, 0x22]);
   });
 });
+
+/**
+ * Builds a box header with the given 32-bit size field, followed by
+ * `contentLength` zero bytes. The size field is written as is, even if it is
+ * inconsistent with the actual length.
+ */
+function makeRawBox(sizeField: number, name: number, contentLength = 0): Uint8Array {
+  const buf = new Uint8Array(8 + contentLength);
+  writeBe4(buf, 0, sizeField);
+  writeBe4(buf, 4, name);
+  return buf;
+}
+
+/**
+ * Builds a box header with a 64-bit size (32-bit size field set to `1`) whose
+ * value is `largeSize`, followed by `contentLength` zero bytes. The size is
+ * written as is, even if it is inconsistent with the actual length.
+ */
+function makeRawLargeBox(largeSize: number, name: number, contentLength = 0): Uint8Array {
+  const buf = new Uint8Array(16 + contentLength);
+  writeBe4(buf, 0, 1);
+  writeBe4(buf, 4, name);
+  writeBe8(buf, 8, 0, largeSize);
+  return buf;
+}
+
+/** A lone 32-bit size of `4`, with nothing after it. */
+const FILLER_4 = new Uint8Array([0, 0, 0, 4]);
+
+/**
+ * What a box-lookup function told us, independently of how it tells it:
+ *   - "found": the box was found and starts at `start` in the given data
+ *   - "absent": there's no such box
+ *   - "unreadable": the data could not be read up to a conclusion
+ */
+type ILookupOutcome = { found: number } | "absent" | "unreadable";
+
+function lookupWithGetBoxOffsets(buf: Uint8Array, name: number): ILookupOutcome {
+  let res;
+  try {
+    res = getBoxOffsets(buf, name);
+  } catch {
+    return "unreadable";
+  }
+  return res === null ? "absent" : { found: res[0] };
+}
+
+const ID1 = 0x01020304;
+const ID2 = 0x05060708;
+const ID3 = 0x090a0b0c;
+const ID4 = 0x0d0e0f10;
+
+function lookupWithGetUuidContent(buf: Uint8Array): ILookupOutcome {
+  let res;
+  try {
+    res = getUuidContent(buf, ID1, ID2, ID3, ID4);
+  } catch {
+    return "unreadable";
+  }
+  if (res === undefined) {
+    return "absent";
+  }
+  // The content starts after the 8-byte header and the 16-byte uuid.
+  return { found: res.byteOffset - buf.byteOffset - 24 };
+}
+
+/**
+ * Cases where some data is placed before the box we look for.
+ * `expected` is what should be told about the box looked for, with `found`
+ * meaning "found right after `before`".
+ */
+const BEFORE_TARGET_CASES: Array<{
+  desc: string;
+  before: Uint8Array;
+  expected: "found" | "absent" | "unreadable";
+}> = [
+  { desc: "nothing", before: new Uint8Array(0), expected: "found" },
+  { desc: "a valid box", before: makeBox(FREE, new Uint8Array(3)), expected: "found" },
+  { desc: "a valid empty box (size 8)", before: makeRawBox(8, FREE), expected: "found" },
+  {
+    desc: "a valid 64-bit sized box",
+    before: makeLargeBox(FREE, new Uint8Array(5)),
+    expected: "found",
+  },
+  {
+    desc: "a valid empty 64-bit sized box (size 16)",
+    before: makeRawLargeBox(16, FREE),
+    expected: "found",
+  },
+  { desc: "a 32-bit size of 4", before: FILLER_4, expected: "found" },
+  {
+    desc: "several 32-bit sizes of 4 in a row",
+    before: concat(FILLER_4, FILLER_4, FILLER_4),
+    expected: "found",
+  },
+  {
+    desc: "a valid box then a 32-bit size of 4",
+    before: concat(makeBox(FREE, new Uint8Array(2)), FILLER_4),
+    expected: "found",
+  },
+  {
+    desc: "a 32-bit size of 4 then a valid box",
+    before: concat(FILLER_4, makeBox(FREE, new Uint8Array(2))),
+    expected: "found",
+  },
+  ...[2, 3, 5, 6, 7].map((size) => ({
+    desc: `a 32-bit size of ${size}`,
+    before: makeRawBox(size, FREE, 16),
+    expected: "unreadable" as const,
+  })),
+  ...[2, 3, 5, 6, 7].map((size) => ({
+    desc: `a valid box then a 32-bit size of ${size}`,
+    before: concat(makeBox(FREE, new Uint8Array(4)), makeRawBox(size, FREE, 16)),
+    expected: "unreadable" as const,
+  })),
+  {
+    desc: "a 32-bit size of 4 then a 32-bit size of 5",
+    before: concat(FILLER_4, makeRawBox(5, FREE, 16)),
+    expected: "unreadable",
+  },
+  ...[0, 1, 7, 8, 15].map((size) => ({
+    desc: `a 64-bit size of ${size}`,
+    before: makeRawLargeBox(size, FREE, 16),
+    expected: "unreadable" as const,
+  })),
+  ...[0, 8, 15].map((size) => ({
+    desc: `a valid box then a 64-bit size of ${size}`,
+    before: concat(makeBox(FREE, new Uint8Array(4)), makeRawLargeBox(size, FREE, 16)),
+    expected: "unreadable" as const,
+  })),
+  {
+    desc: "a 32-bit size of 0 (box going to the end)",
+    before: makeRawBox(0, FREE),
+    expected: "absent",
+  },
+];
+
+/**
+ * Cases where some data is placed after the only box, which is not the one
+ * we look for.
+ */
+const TRAILING_CASES: Array<{
+  desc: string;
+  after: Uint8Array;
+  /** For functions reading boxes by 8-byte headers only. */
+  expectedGetBoxOffsets: "absent" | "unreadable";
+  /** For `getUuidContent`, which reads every byte up to the end. */
+  expectedGetUuidContent: "absent" | "unreadable";
+}> = [
+  ...[1, 2, 3].map((len) => ({
+    desc: `${len} zero byte(s)`,
+    after: new Uint8Array(len),
+    expectedGetBoxOffsets: "absent" as const,
+    expectedGetUuidContent: "absent" as const,
+  })),
+  ...[1, 2, 3].map((len) => ({
+    desc: `${len} 0xff byte(s)`,
+    after: new Uint8Array(len).fill(0xff),
+    expectedGetBoxOffsets: "absent" as const,
+    expectedGetUuidContent: "absent" as const,
+  })),
+  {
+    desc: "a 32-bit size of 4",
+    after: FILLER_4,
+    expectedGetBoxOffsets: "absent",
+    expectedGetUuidContent: "absent",
+  },
+  {
+    desc: "two 32-bit sizes of 4",
+    after: concat(FILLER_4, FILLER_4),
+    expectedGetBoxOffsets: "absent",
+    expectedGetUuidContent: "absent",
+  },
+  ...[0, 2, 3, 5, 6, 7].map((size) => ({
+    desc: `4 bytes with a 32-bit size of ${size}`,
+    after: concat([0, 0, 0, size]),
+    expectedGetBoxOffsets: "absent" as const,
+    expectedGetUuidContent: "unreadable" as const,
+  })),
+  ...[0, 2, 3, 5, 6, 7].map((size) => ({
+    desc: `7 bytes with a 32-bit size of ${size}`,
+    after: concat([0, 0, 0, size], 3),
+    expectedGetBoxOffsets: "absent" as const,
+    expectedGetUuidContent: "unreadable" as const,
+  })),
+  {
+    desc: "4 bytes with a 32-bit size of 1",
+    after: concat([0, 0, 0, 1]),
+    expectedGetBoxOffsets: "absent",
+    expectedGetUuidContent: "absent",
+  },
+  {
+    desc: "4 bytes with a 32-bit size of 8",
+    after: concat([0, 0, 0, 8]),
+    expectedGetBoxOffsets: "absent",
+    expectedGetUuidContent: "absent",
+  },
+  {
+    desc: "a box header with a 32-bit size of 5",
+    after: makeRawBox(5, FREE),
+    expectedGetBoxOffsets: "unreadable",
+    expectedGetUuidContent: "unreadable",
+  },
+  {
+    desc: "a box header with a 64-bit size of 0",
+    after: makeRawLargeBox(0, FREE),
+    expectedGetBoxOffsets: "unreadable",
+    expectedGetUuidContent: "unreadable",
+  },
+];
+
+describe("isobmff - box sizes smaller than their header", () => {
+  afterEach(() => {
+    vi.resetAllMocks();
+  });
+
+  describe("getBoxOffsets", () => {
+    for (const { desc, before, expected } of BEFORE_TARGET_CASES) {
+      it(`should give "${expected}" for the box looked for when preceded by ${desc}`, () => {
+        const data = concat(before, makeBox(MOOV, new Uint8Array([1, 2, 3])));
+        const outcome = lookupWithGetBoxOffsets(data, MOOV);
+        if (expected === "found") {
+          expect(outcome).toEqual({ found: before.length });
+        } else {
+          expect(outcome).toBe(expected);
+        }
+      });
+    }
+
+    for (const { desc, after, expectedGetBoxOffsets } of TRAILING_CASES) {
+      it(`should give "${expectedGetBoxOffsets}" when a box is followed by ${desc}`, () => {
+        const data = concat(makeBox(FREE, new Uint8Array(4)), after);
+        expect(lookupWithGetBoxOffsets(data, MOOV)).toBe(expectedGetBoxOffsets);
+      });
+    }
+
+    for (const size of [2, 3, 5, 6, 7]) {
+      it(`should throw when the box looked for has a 32-bit size of ${size}`, () => {
+        const data = makeRawBox(size, MOOV, 16);
+        expect(() => getBoxOffsets(data, MOOV)).toThrow("ISOBMFF: Size out of range");
+      });
+    }
+
+    for (const size of [0, 8, 15]) {
+      it(`should throw when the box looked for has a 64-bit size of ${size}`, () => {
+        const data = makeRawLargeBox(size, MOOV, 16);
+        expect(() => getBoxOffsets(data, MOOV)).toThrow("ISOBMFF: Size out of range");
+      });
+    }
+
+    it("should accept a box looked for whose 32-bit size is exactly its header", () => {
+      expect(getBoxOffsets(makeRawBox(8, MOOV), MOOV)).toEqual([0, 8, 8]);
+    });
+
+    it("should accept a box looked for whose 64-bit size is exactly its header", () => {
+      expect(getBoxOffsets(makeRawLargeBox(16, MOOV), MOOV)).toEqual([0, 16, 16]);
+    });
+
+    it("should give the right offsets for a box preceded by 32-bit sizes of 4", () => {
+      const data = concat(FILLER_4, FILLER_4, makeBox(MOOV, new Uint8Array(3)));
+      expect(getBoxOffsets(data, MOOV)).toEqual([8, 16, 19]);
+    });
+
+    it("should not care about malformed boxes after the box looked for", () => {
+      const data = concat(
+        makeBox(MOOV, new Uint8Array(3)),
+        makeRawBox(5, FREE, 16),
+        makeRawLargeBox(0, FREE, 16),
+      );
+      expect(getBoxOffsets(data, MOOV)).toEqual([0, 8, 11]);
+    });
+
+    it("should give 'absent' for data only made of a 32-bit size of 4", () => {
+      expect(lookupWithGetBoxOffsets(FILLER_4, MOOV)).toBe("absent");
+    });
+
+    it("should give 'absent' for empty data", () => {
+      expect(lookupWithGetBoxOffsets(new Uint8Array(0), MOOV)).toBe("absent");
+    });
+  });
+
+  describe("getUuidContent", () => {
+    const target = makeUuidBox(ID1, ID2, ID3, ID4, new Uint8Array([7, 8, 9]));
+
+    for (const { desc, before, expected } of BEFORE_TARGET_CASES) {
+      it(`should give "${expected}" for the uuid box when preceded by ${desc}`, () => {
+        const data = concat(before, target);
+        const outcome = lookupWithGetUuidContent(data);
+        if (expected === "found") {
+          expect(outcome).toEqual({ found: before.length });
+        } else {
+          expect(outcome).toBe(expected);
+        }
+      });
+    }
+
+    for (const { desc, after, expectedGetUuidContent } of TRAILING_CASES) {
+      it(`should give "${expectedGetUuidContent}" when a box is followed by ${desc}`, () => {
+        const data = concat(makeBox(FREE, new Uint8Array(4)), after);
+        expect(lookupWithGetUuidContent(data)).toBe(expectedGetUuidContent);
+      });
+    }
+
+    it("should return the content of the uuid box preceded by a 32-bit size of 4", () => {
+      const result = getUuidContent(concat(FILLER_4, target), ID1, ID2, ID3, ID4);
+      expect(result).toEqual(new Uint8Array([7, 8, 9]));
+    });
+
+    for (const size of [2, 3, 5, 6, 7]) {
+      it(`should throw when the uuid box has a 32-bit size of ${size}`, () => {
+        const data = target.slice();
+        writeBe4(data, 0, size);
+        expect(() => getUuidContent(data, ID1, ID2, ID3, ID4)).toThrow(
+          "ISOBMFF: Size out of range",
+        );
+      });
+    }
+
+    for (const size of [0, 8, 15]) {
+      it(`should throw on a 64-bit size of ${size} before the uuid box`, () => {
+        const data = concat(makeRawLargeBox(size, UUID, 24), target);
+        expect(() => getUuidContent(data, ID1, ID2, ID3, ID4)).toThrow(
+          "ISOBMFF: Size out of range",
+        );
+      });
+    }
+
+    it("should not care about malformed boxes after the uuid box", () => {
+      const data = concat(target, makeRawBox(5, FREE, 16), makeRawLargeBox(0, FREE, 16));
+      expect(getUuidContent(data, ID1, ID2, ID3, ID4)).toEqual(new Uint8Array([7, 8, 9]));
+    });
+
+    it("should give 'absent' for data only made of a 32-bit size of 4", () => {
+      expect(lookupWithGetUuidContent(FILLER_4)).toBe("absent");
+    });
+  });
+
+  describe("getNextBoxOffsets", () => {
+    for (const size of [2, 3, 4, 5, 6, 7]) {
+      it(`should throw on a 32-bit size of ${size}`, () => {
+        const data = makeRawBox(size, FREE, 16);
+        expect(() => getNextBoxOffsets(data)).toThrow("ISOBMFF: Size out of range");
+      });
+    }
+
+    for (const size of [0, 8, 15]) {
+      it(`should throw on a 64-bit size of ${size}`, () => {
+        const data = makeRawLargeBox(size, FREE, 16);
+        expect(() => getNextBoxOffsets(data)).toThrow("ISOBMFF: Size out of range");
+      });
+    }
+
+    it("should accept a 32-bit size equal to the header", () => {
+      expect(getNextBoxOffsets(makeRawBox(8, FREE, 4))).toEqual([0, 8, 8]);
+    });
+
+    it("should accept a 64-bit size equal to the header", () => {
+      expect(getNextBoxOffsets(makeRawLargeBox(16, FREE, 4))).toEqual([0, 16, 16]);
+    });
+
+    it("should return null and warn for data only made of a 32-bit size of 4", () => {
+      expect(getNextBoxOffsets(FILLER_4)).toBeNull();
+      expect(logWarn).toHaveBeenCalledOnce();
+    });
+
+    it("should not read further than the first box", () => {
+      const data = concat(makeBox(FREE, new Uint8Array(2)), makeRawBox(5, FREE, 16));
+      expect(getNextBoxOffsets(data)).toEqual([0, 8, 10]);
+    });
+  });
+
+  describe("functions relying on getBoxOffsets", () => {
+    const malformed = makeRawBox(5, FREE, 16);
+
+    it("getBoxContent should throw on a malformed box before the one looked for", () => {
+      const data = concat(malformed, makeBox(MOOV, new Uint8Array(2)));
+      expect(() => getBoxContent(data, MOOV)).toThrow("ISOBMFF: Size out of range");
+    });
+
+    it("getBox should throw on a malformed box before the one looked for", () => {
+      const data = concat(malformed, makeBox(MOOV, new Uint8Array(2)));
+      expect(() => getBox(data, MOOV)).toThrow("ISOBMFF: Size out of range");
+    });
+
+    it("getChildBox should throw on a malformed box inside a parent", () => {
+      const data = makeBox(MOOV, concat(malformed, makeBox(MDAT, new Uint8Array(2))));
+      expect(() => getChildBox(data, [MOOV, MDAT])).toThrow("ISOBMFF: Size out of range");
+    });
+
+    it("getChildBox should not care about a malformed box after the child", () => {
+      const data = makeBox(MOOV, concat(makeBox(MDAT, new Uint8Array([4])), malformed));
+      expect(getChildBox(data, [MOOV, MDAT])).toEqual(new Uint8Array([4]));
+    });
+
+    it("getBoxesContent should throw even after finding boxes", () => {
+      const data = concat(
+        makeBox(MOOV, new Uint8Array([1])),
+        makeBox(MOOV, new Uint8Array([2])),
+        malformed,
+        makeBox(MOOV, new Uint8Array([3])),
+      );
+      expect(() => getBoxesContent(data, MOOV)).toThrow("ISOBMFF: Size out of range");
+    });
+
+    it("getBoxesContent should throw on a 64-bit size of 0 instead of looping", () => {
+      const data = concat(makeBox(MOOV, new Uint8Array([1])), makeRawLargeBox(0, MOOV));
+      expect(() => getBoxesContent(data, MOOV)).toThrow("ISOBMFF: Size out of range");
+    });
+  });
+});
