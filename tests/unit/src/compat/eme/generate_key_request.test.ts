@@ -6,6 +6,7 @@ import generateKeyRequest, {
 import { createBox } from "../../../../../src/parsers/containers/isobmff/create_box.ts";
 import * as actual from "../../../../../src/parsers/containers/isobmff/get_box.ts";
 import { concat, itobe4 } from "../../../../../src/utils/byte_parsing.ts";
+import { createDeferredPromise } from "../../../mocks/utils.ts";
 
 const mocks = vi.hoisted(() => {
   return {
@@ -22,8 +23,24 @@ vi.mock("../../../../../src/log", () => ({
 
 const pssh = createBox("pssh", concat(4, new Uint8Array(16).fill(0x11), 4));
 
+const generateRequest = vi.fn<IMediaKeySession["generateRequest"]>();
+const session: IMediaKeySession = {
+  generateRequest,
+  closed: createDeferredPromise<MediaKeySessionClosedReason>().promise,
+  expiration: NaN,
+  keyStatuses: new Map<BufferSource, MediaKeyStatus>(),
+  sessionId: "",
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+  close: vi.fn(),
+  load: vi.fn(),
+  remove: vi.fn(),
+  update: vi.fn(),
+};
+
 beforeEach(() => {
   vi.resetAllMocks();
+  generateRequest.mockResolvedValue(undefined);
   mocks.getNextBoxOffsets.mockImplementation(actual.getNextBoxOffsets);
 });
 
@@ -34,8 +51,6 @@ describe("Compat - generateKeyRequest", () => {
         const invalidPssh = pssh.slice();
         invalidPssh.set(itobe4(size));
         const initData = withPrefix ? concat(pssh, invalidPssh) : invalidPssh;
-        const generateRequest = vi.fn().mockResolvedValue(undefined);
-        const session = { generateRequest } as unknown as IMediaKeySession;
 
         expect(() => patchInitData(initData)).toThrow(
           "Compat: unrecognized initialization data. Cannot patch it.",
@@ -48,6 +63,32 @@ describe("Compat - generateKeyRequest", () => {
       });
     }
   }
+
+  for (const size of [8, 12, 27]) {
+    it(`should drop a PSSH too small for a system ID (${size} bytes)`, () => {
+      const smallPssh = createBox("pssh", new Uint8Array(size - 8));
+      expect(patchInitData(concat(pssh, smallPssh))).toEqual(pssh);
+      expect(patchInitData(concat(smallPssh, pssh, smallPssh))).toEqual(pssh);
+    });
+
+    it(`should use original data if only PSSH too small for a system ID are left (${size} bytes)`, async () => {
+      const smallPssh = createBox("pssh", new Uint8Array(size - 8));
+      const initData = concat(smallPssh, smallPssh);
+
+      expect(() => patchInitData(initData)).toThrow(
+        "Compat: unrecognized initialization data. Cannot patch it.",
+      );
+      await generateKeyRequest(session, "cenc", initData);
+      expect(generateRequest).toHaveBeenCalledTimes(1);
+      expect(generateRequest.mock.calls[0][1]).toBe(initData);
+    });
+  }
+
+  it("should accept a PSSH with only a system ID", () => {
+    const smallestPssh = createBox("pssh", concat(4, new Uint8Array(16).fill(0x22)));
+    expect(smallestPssh.length).toBe(28);
+    expect(patchInitData(concat(pssh, smallestPssh))).toEqual(concat(pssh, smallestPssh));
+  });
 
   it("should still move CENC PSSH after other PSSH boxes", () => {
     const cencSystemId = new Uint8Array([
