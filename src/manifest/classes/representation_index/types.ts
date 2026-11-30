@@ -254,8 +254,9 @@ export interface ISegment {
    */
   range?: [number, number] | undefined;
   /**
-   * If set, the corresponding byte-range in the downloaded segment will
-   * contain an index describing other Segments
+   * If set, this byte range contains the index required to determine the
+   * Representation's media Segments.
+   *
    * TODO this should probably moved to `privateInfos` as this is
    * transport-specific metadata only useful for performing requests, but it is
    * sadly documented in the API, so moving it is actuall a v3.X.X breaking
