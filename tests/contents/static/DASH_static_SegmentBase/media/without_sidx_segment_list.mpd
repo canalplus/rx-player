@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT4.021338S" minBufferTime="PT0.1S">
+  <Period duration="PT4.021338S">
+    <AdaptationSet contentType="audio" mimeType="audio/mp4" codecs="mp4a.40.2" lang="en">
+      <Representation id="a" bandwidth="128000" audioSamplingRate="44100">
+        <BaseURL>/DASH_static_SegmentTimeline/media/dash/</BaseURL>
+        <SegmentList timescale="44100" duration="177341">
+          <Initialization sourceURL="ateam-audio=128000.dash"/>
+          <SegmentURL media="ateam-audio=128000-0.dash"/>
+        </SegmentList>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>
