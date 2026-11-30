@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT4.021338S" minBufferTime="PT0.1S">
+  <Period duration="PT4.021338S">
+    <AdaptationSet contentType="audio" mimeType="audio/mp4" codecs="mp4a.40.2" lang="en">
+      <Representation id="a" bandwidth="128000" audioSamplingRate="44100">
+        <BaseURL>without_sidx.mp4</BaseURL>
+        <SegmentBase/>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>
