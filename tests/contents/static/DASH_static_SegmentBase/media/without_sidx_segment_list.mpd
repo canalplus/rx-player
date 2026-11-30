@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT60S" minBufferTime="PT0.1S">
+  <Period duration="PT60S">
+    <AdaptationSet contentType="video" mimeType="video/mp4" codecs="avc1.42c01e">
+      <Representation id="v" bandwidth="99529">
+        <BaseURL>v-0144p-0100k-libx264.mp4</BaseURL>
+        <SegmentList timescale="12800" duration="768000">
+          <Initialization range="0-806"/>
+          <SegmentURL mediaRange="1019-746464"/>
+        </SegmentList>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>
