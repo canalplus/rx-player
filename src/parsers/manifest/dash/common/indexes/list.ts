@@ -33,8 +33,6 @@ export interface IListIndex {
    * timescale and list properties.)
    */
   duration: number;
-  /** Byte range for a possible index of segments in the server. */
-  indexRange?: [number, number] | undefined;
   /**
    * Temporal offset, in the current timescale (see timescale), to add to the
    * presentation time (time a segment has at decoding time) to obtain the
@@ -85,7 +83,6 @@ export interface IListIndex {
  */
 export interface IListIndexIndexArgument {
   duration?: number | undefined;
-  indexRange?: [number, number] | undefined;
   initialization?:
     | {
         media?: string | undefined;
@@ -185,7 +182,6 @@ export default class ListRepresentationIndex implements IRepresentationIndex {
       timescale,
       duration: index.duration,
       indexTimeOffset,
-      indexRange: index.indexRange,
       initialization: isNullOrUndefined(index.initialization)
         ? null
         : { url: initializationUrl, range: index.initialization.range },

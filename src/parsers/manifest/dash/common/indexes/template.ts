@@ -42,8 +42,6 @@ export interface ITemplateIndex {
    * ``timeInSeconds = timeInIndex * timescale``
    */
   timescale: number;
-  /** Byte range for a possible index of segments in the server. */
-  indexRange?: [number, number] | undefined;
   /**
    * Information on the initialization segment.
    * `null` if this index has no initialization segment.
@@ -102,7 +100,6 @@ export interface ITemplateIndex {
  */
 export interface ITemplateIndexIndexArgument {
   duration?: number | undefined;
-  indexRange?: [number, number] | undefined;
   initialization?:
     { media?: string | undefined; range?: [number, number] | undefined } | undefined;
   media?: string | undefined;
@@ -212,7 +209,6 @@ export default class TemplateRepresentationIndex implements IRepresentationIndex
     this._index = {
       duration: index.duration,
       timescale,
-      indexRange: index.indexRange,
       indexTimeOffset,
       initialization: isNullOrUndefined(index.initialization)
         ? null

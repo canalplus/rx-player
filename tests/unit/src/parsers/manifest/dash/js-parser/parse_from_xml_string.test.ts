@@ -10,6 +10,67 @@ describe("parseFromString", () => {
   });
 
   it.each([
+    {
+      addressing: "SegmentList",
+      segmentInfo: `<SegmentList duration="4" indexRange="637-680">
+        <Initialization range="0-636"/>
+        <SegmentURL mediaRange="681-900"/>
+      </SegmentList>`,
+      indexRange: undefined,
+    },
+    {
+      addressing: "SegmentTemplate",
+      segmentInfo: `<SegmentTemplate duration="4" media="$Number$.m4s"
+                                     indexRange="637-680">
+        <Initialization range="0-636"/>
+      </SegmentTemplate>`,
+      indexRange: undefined,
+    },
+    {
+      addressing: "SegmentTemplate with SegmentTimeline",
+      segmentInfo: `<SegmentTemplate media="$Time$.m4s" indexRange="637-680">
+        <Initialization range="0-636"/>
+        <SegmentTimeline><S t="0" d="4"/></SegmentTimeline>
+      </SegmentTemplate>`,
+      indexRange: undefined,
+    },
+    {
+      addressing: "SegmentBase",
+      segmentInfo: `<SegmentBase indexRange="637-680">
+        <Initialization range="0-636"/>
+      </SegmentBase>`,
+      indexRange: [637, 680],
+    },
+    {
+      addressing: "SegmentBase with an inferred initialization range",
+      segmentInfo: '<SegmentBase indexRange="637-680"/>',
+      indexRange: [637, 680],
+    },
+  ])("emits an init index range only for SegmentBase ($addressing)", (testCase) => {
+    const xml = `<MPD type="static" mediaPresentationDuration="PT4S">
+      <Period>
+        <AdaptationSet mimeType="video/mp4">
+          <Representation id="video" bandwidth="1000000" codecs="avc1.4D401E">
+            <BaseURL>media.mp4</BaseURL>
+            ${testCase.segmentInfo}
+          </Representation>
+        </AdaptationSet>
+      </Period>
+    </MPD>`;
+    const result = parseFromString(xml, { unsafelyBaseOnPreviousManifest: null });
+    if (result.type !== "done") {
+      throw new Error("Unexpected external resource request");
+    }
+    const index =
+      result.value.parsed.periods[0].adaptations.video?.[0].representations[0].index;
+    expect(index?.getInitSegment()).toMatchObject({
+      range: [0, 636],
+      indexRange: testCase.indexRange,
+    });
+    expect(index?.isInitialized()).toBe(testCase.indexRange === undefined);
+  });
+
+  it.each([
     { availabilityTimeOffset: -15.559, expectedTip: 84, expectedStart: 74 },
     { availabilityTimeOffset: 0, expectedTip: 100, expectedStart: 90 },
     { availabilityTimeOffset: 5, expectedTip: 100, expectedStart: 90 },
