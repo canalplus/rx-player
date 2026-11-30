@@ -56,8 +56,6 @@ export interface ITimelineIndex {
   availabilityTimeComplete: boolean;
   /** Minimum availabilityTimeOffset concerning the segments of this Representation. */
   availabilityTimeOffset: number;
-  /** Byte range for a possible index of segments in the server. */
-  indexRange?: [number, number] | undefined;
   /**
    * Temporal offset, in the current timescale (see timescale), to add to the
    * presentation time (time a segment has at decoding time) to obtain the
@@ -127,7 +125,6 @@ export interface ITimelineIndex {
  * Most of the properties here are already defined in ITimelineIndex.
  */
 export interface ITimelineIndexIndexArgument {
-  indexRange?: [number, number] | undefined;
   initialization?:
     { media?: string | undefined; range?: [number, number] | undefined } | undefined;
   media?: string | undefined;
@@ -356,7 +353,6 @@ export default class TimelineRepresentationIndex implements IRepresentationIndex
     this._index = {
       availabilityTimeComplete: availabilityTimeComplete ?? true,
       availabilityTimeOffset: actualAvailabilityTimeOffset,
-      indexRange: index.indexRange,
       indexTimeOffset,
       initialization: isNullOrUndefined(index.initialization)
         ? null
