@@ -71,18 +71,19 @@ export interface ITimelineIndex {
    * ```
    */
   indexTimeOffset: number;
-  /** Information on the initialization segment. */
-  initialization?:
-    | {
-        /**
-         * URL path, to add to the wanted CDN, to access the initialization segment.
-         * `null` if no URL exists.
-         */
-        url: string | null;
-        /** possible byte range to request it. */
-        range?: [number, number] | undefined;
-      }
-    | undefined;
+  /**
+   * Information on the initialization segment.
+   * `null` if this index has no initialization segment.
+   */
+  initialization: {
+    /**
+     * URL path, to add to the wanted CDN, to access the initialization segment.
+     * `null` if no URL exists.
+     */
+    url: string | null;
+    /** possible byte range to request it. */
+    range?: [number, number] | undefined;
+  } | null;
   /**
    * Template for the URL suffix (to concatenate to the wanted CDN), to access any
    * media segment.
@@ -128,8 +129,7 @@ export interface ITimelineIndex {
 export interface ITimelineIndexIndexArgument {
   indexRange?: [number, number] | undefined;
   initialization?:
-    | { media?: string | undefined; range?: [number, number] | undefined }
-    | undefined;
+    { media?: string | undefined; range?: [number, number] | undefined } | undefined;
   media?: string | undefined;
   startNumber?: number | undefined;
   endNumber?: number | undefined;
@@ -359,7 +359,7 @@ export default class TimelineRepresentationIndex implements IRepresentationIndex
       indexRange: index.indexRange,
       indexTimeOffset,
       initialization: isNullOrUndefined(index.initialization)
-        ? undefined
+        ? null
         : {
             url: initializationUrl,
             range: index.initialization.range,
@@ -384,10 +384,11 @@ export default class TimelineRepresentationIndex implements IRepresentationIndex
   }
 
   /**
-   * Construct init Segment.
-   * @returns {Object}
+   * Construct the metadata object for the init Segment linked to that index.
+   * Returns `null` if no initialization segment appears to be linked to that index.
+   * @returns {Object|null}
    */
-  getInitSegment(): ISegment {
+  getInitSegment(): ISegment | null {
     return getInitSegment(this._index, this._isEMSGWhitelisted);
   }
 
@@ -1055,7 +1056,7 @@ export function getLastRequestableSegmentInfo(
       end: getIndexSegmentEnd(lastElem, null, scaledPeriodEnd),
     };
   }
-  for (let i = index.timeline.length - 1; i >= index.timeline.length; i--) {
+  for (let i = index.timeline.length - 1; i >= 0; i--) {
     const element = index.timeline[i];
     const endOfFirstOccurence = element.start + element.duration;
     if (fromIndexTime(endOfFirstOccurence, index) <= adjustedMaxSeconds) {
@@ -1065,7 +1066,7 @@ export function getLastRequestableSegmentInfo(
           isLastOfTimeline: i === index.timeline.length - 1,
           timelineIdx: i,
           newRepeatCount: element.repeatCount,
-          end: endOfFirstOccurence,
+          end: endTime,
         };
       } else {
         // We have to find the right repeatCount

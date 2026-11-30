@@ -1,9 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import CdnPrioritizer from "../../../../../../src/core/fetchers/cdn_prioritizer.ts";
 import {
   scheduleRequestWithCdns,
   scheduleRequestPromise,
 } from "../../../../../../src/core/fetchers/utils/schedule_request.ts";
-import { NetworkErrorTypes } from "../../../../../../src/errors/index.ts";
+import {
+  CustomLoaderError,
+  NetworkErrorTypes,
+} from "../../../../../../src/errors/index.ts";
+import type * as cancellableSleepModule from "../../../../../../src/utils/cancellable_sleep.ts";
 import { RequestError } from "../../../../../../src/utils/request/index.ts";
 import TaskCanceller from "../../../../../../src/utils/task_canceller.ts";
 
@@ -11,24 +16,33 @@ import TaskCanceller from "../../../../../../src/utils/task_canceller.ts";
 /* eslint-disable @typescript-eslint/no-unsafe-argument */
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 
-const { mockLog, mockCancellableSleep, mockGetFuzzedDelay, mockGetTimestamp } =
-  vi.hoisted(() => {
-    return {
-      mockLog: { warn: vi.fn() },
-      mockCancellableSleep: vi.fn(),
-      mockGetFuzzedDelay: vi.fn((delay: number) => delay),
-      mockGetTimestamp: vi.fn(() => 0),
-    };
-  });
+const {
+  mockConfigGetCurrent,
+  mockLog,
+  mockCancellableSleep,
+  mockGetFuzzedDelay,
+  mockGetTimestamp,
+} = vi.hoisted(() => {
+  return {
+    mockConfigGetCurrent: vi.fn(),
+    mockLog: { debug: vi.fn(), warn: vi.fn() },
+    mockCancellableSleep: vi.fn(),
+    mockGetFuzzedDelay: vi.fn((delay: number) => delay),
+    mockGetTimestamp: vi.fn(() => 0),
+  };
+});
 
-vi.mock("../../../../../../src/core/log", () => ({ default: mockLog }));
-vi.mock("../../../../../../src/core/utils/cancellable_sleep", () => ({
+vi.mock("../../../../../../src/config", () => ({
+  default: { getCurrent: mockConfigGetCurrent },
+}));
+vi.mock("../../../../../../src/log", () => ({ default: mockLog }));
+vi.mock("../../../../../../src/utils/cancellable_sleep", () => ({
   default: mockCancellableSleep,
 }));
-vi.mock("../../../../../../src/core/utils/get_fuzzed_delay", () => ({
+vi.mock("../../../../../../src/utils/get_fuzzed_delay", () => ({
   default: mockGetFuzzedDelay,
 }));
-vi.mock("../../../../../../src/core/utils/monotonic_timestamp", () => ({
+vi.mock("../../../../../../src/utils/monotonic_timestamp", () => ({
   default: mockGetTimestamp,
 }));
 
@@ -44,6 +58,7 @@ function makeCdn(id: string): any {
 }
 
 beforeEach(() => {
+  mockConfigGetCurrent.mockReturnValue({ MAX_RETRY_AFTER_DELAY: 60_000 });
   mockGetTimestamp.mockReturnValue(0);
   mockGetFuzzedDelay.mockImplementation((delay: number) => delay);
   // By default cancellableSleep resolves immediately
@@ -299,6 +314,233 @@ describe.skip("scheduleRequestWithCdns", () => {
   });
 });
 
+describe("scheduleRequestWithCdns backoff", () => {
+  const cdn1 = { baseUrl: "cdn1" };
+  const cdn2 = { baseUrl: "cdn2" };
+  let requestCanceller: TaskCanceller;
+  let prioritizerCanceller: TaskCanceller;
+  let prioritizer: CdnPrioritizer;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    mockGetTimestamp.mockImplementation(() => Date.now());
+    mockConfigGetCurrent.mockReturnValue({
+      MAX_RETRY_AFTER_DELAY: 60_000,
+      DEFAULT_CDN_DOWNGRADE_TIME: 60_000,
+    });
+    const { default: cancellableSleep } = await vi.importActual<
+      typeof cancellableSleepModule
+    >("../../../../../../src/utils/cancellable_sleep.ts");
+    mockCancellableSleep.mockImplementation(cancellableSleep);
+    requestCanceller = new TaskCanceller("test request");
+    prioritizerCanceller = new TaskCanceller("test prioritizer");
+    prioritizer = new CdnPrioritizer(prioritizerCanceller.signal);
+  });
+
+  afterEach(() => {
+    requestCanceller.cancel("test cleanup");
+    prioritizerCanceller.cancel("test cleanup");
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each([50, 150])(
+    "waits for the new CDN when priorities change at %i ms during a backoff",
+    async (priorityChangeTime) => {
+      mockConfigGetCurrent.mockReturnValue({
+        MAX_RETRY_AFTER_DELAY: 60_000,
+        DEFAULT_CDN_DOWNGRADE_TIME: 10,
+      });
+      const error = new RequestError("url", 500, NetworkErrorTypes.ERROR_HTTP_CODE);
+      let resolveRequest!: (value: string) => void;
+      const replacementRequest = new Promise<string>((resolve) => {
+        resolveRequest = resolve;
+      });
+      const performRequest = vi
+        .fn()
+        .mockRejectedValueOnce(error)
+        .mockRejectedValueOnce(error)
+        .mockReturnValue(replacementRequest);
+      const onSuccess = vi.fn();
+      const onFailure = vi.fn();
+      const result = scheduleRequestWithCdns(
+        [cdn1, cdn2],
+        prioritizer,
+        performRequest,
+        defaultOptions,
+        requestCanceller.signal,
+      ).then(onSuccess, onFailure);
+
+      await vi.advanceTimersByTimeAsync(20);
+      expect(performRequest).toHaveBeenCalledTimes(2);
+      mockConfigGetCurrent.mockReturnValue({
+        MAX_RETRY_AFTER_DELAY: 60_000,
+        DEFAULT_CDN_DOWNGRADE_TIME: 60_000,
+      });
+
+      // Move the clock without running the timeout, which may be delayed by
+      // a busy JS thread. Both CDNs can be retried from 100 ms onwards.
+      vi.setSystemTime(priorityChangeTime);
+      prioritizer.downgradeCdn(cdn1);
+      await vi.advanceTimersByTimeAsync(Math.max(100 - priorityChangeTime, 0));
+
+      expect(performRequest).toHaveBeenCalledTimes(3);
+      expect(performRequest).toHaveBeenNthCalledWith(3, cdn2, requestCanceller.signal);
+      expect(onSuccess).not.toHaveBeenCalled();
+      expect(onFailure).not.toHaveBeenCalled();
+      expect(requestCanceller.signal.isCancelled()).toBe(false);
+
+      resolveRequest("ok");
+      await result;
+      expect(onSuccess).toHaveBeenCalledExactlyOnceWith("ok");
+      expect(onFailure).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(performRequest).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it("forwards the request error if the retries fail after switching CDN", async () => {
+    mockConfigGetCurrent.mockReturnValue({
+      MAX_RETRY_AFTER_DELAY: 60_000,
+      DEFAULT_CDN_DOWNGRADE_TIME: 10,
+    });
+    const initialError = new RequestError("url", 500, NetworkErrorTypes.ERROR_HTTP_CODE);
+    const lastError = new RequestError("url", 403, NetworkErrorTypes.ERROR_HTTP_CODE);
+    const performRequest = vi
+      .fn()
+      .mockRejectedValueOnce(initialError)
+      .mockRejectedValueOnce(initialError)
+      .mockRejectedValue(lastError);
+    const result = scheduleRequestWithCdns(
+      [cdn1, cdn2],
+      prioritizer,
+      performRequest,
+      defaultOptions,
+      requestCanceller.signal,
+    ).catch((err: unknown) => err);
+
+    await vi.advanceTimersByTimeAsync(20);
+    vi.setSystemTime(150);
+    prioritizer.downgradeCdn(cdn1);
+    expect(await result).toBe(lastError);
+    expect(performRequest).toHaveBeenCalledTimes(4);
+    expect(performRequest).toHaveBeenNthCalledWith(3, cdn2, requestCanceller.signal);
+    expect(performRequest).toHaveBeenNthCalledWith(4, cdn1, requestCanceller.signal);
+    expect(requestCanceller.signal.isCancelled()).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(performRequest).toHaveBeenCalledTimes(4);
+  });
+
+  it("still cancels while waiting for the new CDN's backoff", async () => {
+    mockConfigGetCurrent.mockReturnValue({
+      MAX_RETRY_AFTER_DELAY: 60_000,
+      DEFAULT_CDN_DOWNGRADE_TIME: 10,
+    });
+    const error = new RequestError("url", 500, NetworkErrorTypes.ERROR_HTTP_CODE);
+    const performRequest = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockRejectedValueOnce(error)
+      .mockResolvedValue("ok");
+    const result = scheduleRequestWithCdns(
+      [cdn1, cdn2],
+      prioritizer,
+      performRequest,
+      defaultOptions,
+      requestCanceller.signal,
+    ).catch((err: unknown) => err);
+
+    await vi.advanceTimersByTimeAsync(20);
+    vi.setSystemTime(50);
+    prioritizer.downgradeCdn(cdn1);
+    await vi.advanceTimersByTimeAsync(0);
+    requestCanceller.cancel("resource no longer needed");
+    expect(await result).toBe(requestCanceller.signal.cancellationError);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(performRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not request again when CDN priorities change after a successful retry", async () => {
+    const getCdnPreference = vi.spyOn(prioritizer, "getCdnPreferenceForResource");
+    const error = new RequestError("url", 500, NetworkErrorTypes.ERROR_HTTP_CODE);
+    const performRequest = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockRejectedValueOnce(error)
+      .mockResolvedValue("ok");
+    const result = scheduleRequestWithCdns(
+      [cdn1, cdn2],
+      prioritizer,
+      performRequest,
+      defaultOptions,
+      requestCanceller.signal,
+    );
+
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(result).resolves.toBe("ok");
+    expect(performRequest).toHaveBeenCalledTimes(3);
+    expect(performRequest).toHaveBeenNthCalledWith(1, cdn1, requestCanceller.signal);
+    expect(performRequest).toHaveBeenNthCalledWith(2, cdn2, requestCanceller.signal);
+    expect(performRequest).toHaveBeenNthCalledWith(3, cdn1, requestCanceller.signal);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    getCdnPreference.mockClear();
+    prioritizer.downgradeCdn(cdn1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(performRequest).toHaveBeenCalledTimes(3);
+    expect(getCdnPreference).not.toHaveBeenCalled();
+    expect(requestCanceller.signal.isCancelled()).toBe(false);
+  });
+
+  it("stops listening to CDN priorities when the last retry fails", async () => {
+    const error = new RequestError("url", 500, NetworkErrorTypes.ERROR_HTTP_CODE);
+    const performRequest = vi.fn().mockRejectedValue(error);
+    const getCdnPreference = vi.spyOn(prioritizer, "getCdnPreferenceForResource");
+    const result = scheduleRequestWithCdns(
+      [cdn1],
+      prioritizer,
+      performRequest,
+      { ...defaultOptions, maxRetry: 1 },
+      requestCanceller.signal,
+    );
+    const rejection = expect(result).rejects.toBe(error);
+
+    await vi.advanceTimersByTimeAsync(100);
+    await rejection;
+    expect(performRequest).toHaveBeenCalledTimes(2);
+
+    getCdnPreference.mockClear();
+    prioritizer.downgradeCdn(cdn2);
+    expect(getCdnPreference).not.toHaveBeenCalled();
+    expect(requestCanceller.signal.isCancelled()).toBe(false);
+  });
+
+  it("still cancels a request waiting for its backoff", async () => {
+    const error = new RequestError("url", 500, NetworkErrorTypes.ERROR_HTTP_CODE);
+    const performRequest = vi.fn().mockRejectedValue(error);
+    const getCdnPreference = vi.spyOn(prioritizer, "getCdnPreferenceForResource");
+    const result = scheduleRequestWithCdns(
+      [cdn1, cdn2],
+      prioritizer,
+      performRequest,
+      defaultOptions,
+      requestCanceller.signal,
+    ).catch((err: unknown) => err);
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(performRequest).toHaveBeenCalledTimes(2);
+    requestCanceller.cancel("resource no longer needed");
+    expect(await result).toBe(requestCanceller.signal.cancellationError);
+
+    getCdnPreference.mockClear();
+    prioritizer.downgradeCdn(cdn1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(performRequest).toHaveBeenCalledTimes(2);
+    expect(getCdnPreference).not.toHaveBeenCalled();
+  });
+});
+
 describe("scheduleRequestPromise", () => {
   it("resolves with the performRequest result", async () => {
     const performRequest = vi.fn().mockResolvedValue("result");
@@ -322,6 +564,148 @@ describe("scheduleRequestPromise", () => {
       new TaskCanceller("test").signal,
     );
     expect(result).toBe("ok");
+  });
+
+  it("uses a Retry-After header on 429 HTTP errors", async () => {
+    const error = new RequestError("url", 429, NetworkErrorTypes.ERROR_HTTP_CODE, {
+      retryAfter: "3",
+    });
+    const performRequest = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce("ok");
+
+    const result = await scheduleRequestPromise(
+      performRequest,
+      defaultOptions,
+      new TaskCanceller("test").signal,
+    );
+
+    expect(result).toBe("ok");
+    expect(mockCancellableSleep).toHaveBeenCalledWith(3000, expect.anything());
+    expect(mockLog.warn).not.toHaveBeenCalled();
+    expect(mockLog.debug).toHaveBeenCalledWith("utils", "Applying Retry-After delay.", {
+      retryAfter: "3",
+      selectedDelay: 3000,
+    });
+  });
+
+  it("caps too long Retry-After delays and logs a warning", async () => {
+    mockConfigGetCurrent.mockReturnValue({ MAX_RETRY_AFTER_DELAY: 1_000 });
+    const retryAfter = "10000";
+    const error = new RequestError("url", 429, NetworkErrorTypes.ERROR_HTTP_CODE, {
+      retryAfter,
+    });
+    const performRequest = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce("ok");
+
+    await scheduleRequestPromise(
+      performRequest,
+      defaultOptions,
+      new TaskCanceller("test").signal,
+    );
+
+    expect(mockCancellableSleep).toHaveBeenCalledWith(1_000, expect.anything());
+    expect(mockLog.warn).toHaveBeenCalledWith("utils", "Capping Retry-After delay.", {
+      retryAfter,
+      maximumRetryAfterDelay: 1_000,
+      selectedDelay: 1_000,
+    });
+  });
+
+  it("falls back to the regular backoff for invalid Retry-After headers", async () => {
+    const error = new RequestError("url", 429, NetworkErrorTypes.ERROR_HTTP_CODE, {
+      retryAfter: "not-a-date",
+    });
+    const performRequest = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce("ok");
+
+    await scheduleRequestPromise(
+      performRequest,
+      defaultOptions,
+      new TaskCanceller("test").signal,
+    );
+
+    expect(mockCancellableSleep).toHaveBeenCalledWith(100, expect.anything());
+    expect(mockLog.debug).toHaveBeenCalledWith(
+      "utils",
+      "Ignoring invalid Retry-After header.",
+      {
+        retryAfter: "not-a-date",
+        selectedDelay: 100,
+      },
+    );
+  });
+
+  it("ignores Retry-After headers on non-429 retryable HTTP errors", async () => {
+    const error = new RequestError("url", 529, NetworkErrorTypes.ERROR_HTTP_CODE, {
+      retryAfter: "3",
+    });
+    const performRequest = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce("ok");
+
+    await scheduleRequestPromise(
+      performRequest,
+      defaultOptions,
+      new TaskCanceller("test").signal,
+    );
+
+    expect(mockCancellableSleep).toHaveBeenCalledWith(100, expect.anything());
+  });
+
+  it("uses a Retry-After header from a custom loader XHR on 429 errors", async () => {
+    const getResponseHeader = vi.fn().mockReturnValue("2");
+    const xhr = {
+      status: 429,
+      getResponseHeader,
+    } as unknown as XMLHttpRequest;
+    const error = new CustomLoaderError("Too many requests", true, xhr);
+    const performRequest = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce("ok");
+
+    await scheduleRequestPromise(
+      performRequest,
+      defaultOptions,
+      new TaskCanceller("test").signal,
+    );
+
+    expect(mockCancellableSleep).toHaveBeenCalledWith(2000, expect.anything());
+    expect(getResponseHeader).toHaveBeenCalledWith("Retry-After");
+  });
+
+  it("uses regular backoff when reading Retry-After from a custom loader throws", async () => {
+    const getResponseHeader = vi.fn(() => {
+      throw new Error("Cannot read response headers");
+    });
+    const xhr = {
+      status: 429,
+      getResponseHeader,
+    } as unknown as XMLHttpRequest;
+    const error = new CustomLoaderError("Too many requests", true, xhr);
+    const performRequest = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce("ok");
+
+    await scheduleRequestPromise(
+      performRequest,
+      defaultOptions,
+      new TaskCanceller("test").signal,
+    );
+
+    expect(mockCancellableSleep).toHaveBeenCalledWith(100, expect.anything());
+    expect(mockLog.debug).toHaveBeenCalledWith(
+      "utils",
+      "Could not read Retry-After header from custom loader XHR.",
+    );
   });
 
   it("rejects after all retries are exhausted", async () => {

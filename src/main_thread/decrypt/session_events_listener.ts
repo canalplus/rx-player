@@ -216,12 +216,13 @@ export default function SessionEventsListener(
 
         if (getLicenseTimeout >= 0) {
           timeoutId = setTimeout(() => {
+            log.warn("DRM", "getLicense timed out", { messageType });
             rej(
               new GetLicenseTimeoutError(
                 `"getLicense" timeout exceeded (${getLicenseTimeout} ms)`,
               ),
             );
-          }, getLicenseTimeout) as unknown as number;
+          }, getLicenseTimeout);
         }
         Promise.resolve(getLicense).then(clearTimeoutAndResolve, clearTimeoutAndReject);
       } catch (err) {
@@ -231,12 +232,14 @@ export default function SessionEventsListener(
         if (timeoutId !== undefined) {
           clearTimeout(timeoutId);
         }
+        log.debug("DRM", "getLicense succeeded", { messageType });
         res(data);
       }
       function clearTimeoutAndReject(err: unknown) {
         if (timeoutId !== undefined) {
           clearTimeout(timeoutId);
         }
+        log.debug("DRM", "getLicense failed", { messageType });
         rej(err);
       }
     });

@@ -151,13 +151,11 @@ export default class DashWasmParser {
 
     const imports = {
       env: {
-        memoryBase: 0,
-        tableBase: 0,
-        memory: new WebAssembly.Memory({ initial: 10 }),
-        table: new WebAssembly.Table({ initial: 1, element: "anyfunc" }),
         onTagOpen,
         onCustomEvent,
         onAttribute,
+        onFloatAttribute,
+        onBooleanAttribute,
         readNext,
         onTagClose,
       },
@@ -255,6 +253,14 @@ export default class DashWasmParser {
       return parsersStack.attributeParser(attr, ptr, len);
     }
 
+    function onFloatAttribute(attr: AttributeName, value: number): void {
+      parsersStack.attributeParser(attr, 0, 0, value);
+    }
+
+    function onBooleanAttribute(attr: AttributeName, value: number): void {
+      parsersStack.attributeParser(attr, 0, 0, value);
+    }
+
     /**
      * Callback called on the various "custom events" triggered by the WASM.
      *
@@ -313,7 +319,7 @@ export default class DashWasmParser {
     mpd: ArrayBufferLike,
     args: IMPDParserArguments,
   ): IDashParserResponse<string> | IDashParserResponse<ArrayBuffer> {
-    const [mpdIR, warnings] = this._parseMpd(mpd);
+    const [mpdIR, warnings] = this.parseToIntermediateRepresentation(mpd);
     if (mpdIR === null) {
       throw new Error("DASH Parser: Unknown error while parsing the MPD");
     }
@@ -331,7 +337,8 @@ export default class DashWasmParser {
     return hasWebassembly && typeof globalScope.TextDecoder === "function";
   }
 
-  private _parseMpd(
+  /** @internal Build the parser-independent DASH intermediate representation from XML bytes. */
+  public parseToIntermediateRepresentation(
     mpd: ArrayBufferLike,
   ): [IMPDIntermediateRepresentation | null, Error[]] {
     if (this._instance === null) {
