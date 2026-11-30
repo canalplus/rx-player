@@ -23,7 +23,7 @@ import type {
 import type { IAttributeParser, IChildrenParser } from "../parsers_stack.ts";
 import type ParsersStack from "../parsers_stack.ts";
 import { AttributeName, TagName } from "../types.ts";
-import { parseString } from "../utils.ts";
+import { parseString, readBoolean, readFloat } from "../utils.ts";
 import {
   generateAdaptationSetAttrParser,
   generateAdaptationSetChildrenParser,
@@ -164,47 +164,31 @@ export function generatePeriodAttrParser(
   periodAttrs: IPeriodAttributes,
   linearMemory: WebAssembly.Memory,
 ): IAttributeParser {
-  const textDecoder = new TextDecoder();
-  return function onPeriodAttribute(attr, ptr, len) {
+  return function onPeriodAttribute(attr, ptr, len, value) {
     switch (attr) {
       case AttributeName.Id:
-        periodAttrs.id = parseString(textDecoder, linearMemory.buffer, ptr, len);
+        periodAttrs.id = parseString(linearMemory.buffer, ptr, len);
         break;
       case AttributeName.Start:
-        periodAttrs.start = new DataView(linearMemory.buffer).getFloat64(ptr, true);
+        periodAttrs.start = readFloat(value);
         break;
       case AttributeName.Duration:
-        periodAttrs.duration = new DataView(linearMemory.buffer).getFloat64(ptr, true);
+        periodAttrs.duration = readFloat(value);
         break;
       case AttributeName.BitstreamSwitching:
-        periodAttrs.bitstreamSwitching =
-          new DataView(linearMemory.buffer).getUint8(0) === 0;
+        periodAttrs.bitstreamSwitching = readBoolean(value);
         break;
       case AttributeName.XLinkHref:
-        periodAttrs["xlink:href"] = parseString(
-          textDecoder,
-          linearMemory.buffer,
-          ptr,
-          len,
-        );
+        periodAttrs["xlink:href"] = parseString(linearMemory.buffer, ptr, len);
         break;
       case AttributeName.XLinkActuate:
-        periodAttrs["xlink:actuate"] = parseString(
-          textDecoder,
-          linearMemory.buffer,
-          ptr,
-          len,
-        );
+        periodAttrs["xlink:actuate"] = parseString(linearMemory.buffer, ptr, len);
         break;
       case AttributeName.AvailabilityTimeOffset:
-        periodAttrs.availabilityTimeOffset = new DataView(linearMemory.buffer).getFloat64(
-          ptr,
-          true,
-        );
+        periodAttrs.availabilityTimeOffset = readFloat(value);
         break;
       case AttributeName.AvailabilityTimeComplete:
-        periodAttrs.availabilityTimeComplete =
-          new DataView(linearMemory.buffer).getUint8(0) === 0;
+        periodAttrs.availabilityTimeComplete = readBoolean(value);
         break;
       case AttributeName.Namespace: {
         const xmlNs = { key: "", value: "" };
@@ -213,12 +197,12 @@ export function generatePeriodAttrParser(
         const keySize = dataView.getUint32(offset);
         offset += 4;
 
-        xmlNs.key = parseString(textDecoder, linearMemory.buffer, offset, keySize);
+        xmlNs.key = parseString(linearMemory.buffer, offset, keySize);
         offset += keySize;
 
         const valSize = dataView.getUint32(offset);
         offset += 4;
-        xmlNs.value = parseString(textDecoder, linearMemory.buffer, offset, valSize);
+        xmlNs.value = parseString(linearMemory.buffer, offset, valSize);
 
         if (periodAttrs.namespaces === undefined) {
           periodAttrs.namespaces = [xmlNs];

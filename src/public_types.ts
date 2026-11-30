@@ -256,12 +256,7 @@ export interface IServerSyncInfos {
 
 /** Format of a loaded Manifest before parsing. */
 export type IInitialManifest =
-  | Document
-  | string
-  | ArrayBuffer
-  | IMetaPlaylist
-  | ILocalManifest
-  | IManifest;
+  Document | string | ArrayBuffer | IMetaPlaylist | ILocalManifest | IManifest;
 
 /** Type for the `representationFilter` API. */
 export type IRepresentationFilter = (
@@ -442,7 +437,7 @@ export type ISegmentLoader = (
   // second argument: callbacks
   callbacks: {
     resolve: (rArgs: {
-      data: ArrayBuffer | Uint8Array;
+      data: ArrayBuffer | Uint8Array | null;
       sendingTime?: number | undefined;
       receivingTime?: number | undefined;
       size?: number | undefined;
@@ -450,7 +445,8 @@ export type ISegmentLoader = (
     }) => void;
 
     reject: (err?: unknown) => void;
-    fallback: () => void;
+    fallback: (options?: { headers?: Record<string, string> | undefined }) => void;
+    data: (args: { data: ArrayBuffer | Uint8Array }) => void;
     progress: (info: {
       duration: number;
       size: number;
@@ -497,7 +493,11 @@ export interface ISegmentLoaderContext {
    * order.
    */
   byteRanges?: Array<[number, number]> | undefined;
-  /** Type of the corresponding track. */
+  /**
+   * Type of the corresponding track.
+   * Other values may be added in future versions, applications should not
+   * assume that only the currently documented values can be encountered.
+   */
   trackType: ITrackType;
   /**
    * Optional "Common Media Client Data" (CMCD) payload that may be added to
@@ -570,7 +570,7 @@ export type IManifestLoader = (
     }) => void;
 
     reject: (err?: Error) => void;
-    fallback: () => void;
+    fallback: (options?: { headers?: Record<string, string> | undefined }) => void;
   },
 ) => (() => void) | void; // returns either the aborting callback or nothing
 
@@ -601,8 +601,7 @@ export interface IKeySystemOption {
   ) => Promise<BufferSource | null> | BufferSource | null;
   /** Supplementary optional configuration for the getLicense call. */
   getLicenseConfig?:
-    | { retry?: number | undefined; timeout?: number | undefined }
-    | undefined;
+    { retry?: number | undefined; timeout?: number | undefined } | undefined;
   /**
    * Optional `serverCertificate` we will try to set to speed-up the
    * license-fetching process.

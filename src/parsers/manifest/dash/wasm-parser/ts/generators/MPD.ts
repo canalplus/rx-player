@@ -17,6 +17,7 @@
 import noop from "../../../../../../utils/noop.ts";
 import type {
   IContentProtectionIntermediateRepresentation,
+  ILocationIntermediateRepresentation,
   IMPDAttributes,
   IMPDChildren,
   IPeriodIntermediateRepresentation,
@@ -24,9 +25,10 @@ import type {
 import type { IAttributeParser, IChildrenParser } from "../parsers_stack.ts";
 import type ParsersStack from "../parsers_stack.ts";
 import { AttributeName, TagName } from "../types.ts";
-import { parseString } from "../utils.ts";
+import { parseString, readFloat } from "../utils.ts";
 import { generateBaseUrlAttrParser } from "./BaseURL.ts";
 import { generateContentProtectionAttrParser } from "./ContentProtection.ts";
+import { generateLocationAttrParser } from "./Location.ts";
 import { generatePeriodAttrParser, generatePeriodChildrenParser } from "./Period.ts";
 import { generateSchemeAttrParser } from "./Scheme.ts";
 
@@ -53,6 +55,20 @@ export function generateMPDChildrenParser(
         const childrenParser = noop; // BaseURL have no sub-element
         const attributeParser = generateBaseUrlAttrParser(baseUrl, linearMemory);
         parsersStack.pushParsers(nodeId, childrenParser, attributeParser);
+        break;
+      }
+
+      case TagName.Location: {
+        const location: ILocationIntermediateRepresentation = {
+          value: "",
+          attributes: {},
+        };
+        mpdChildren.Location.push(location);
+        parsersStack.pushParsers(
+          nodeId,
+          noop,
+          generateLocationAttrParser(location, linearMemory),
+        );
         break;
       }
 
@@ -116,71 +132,57 @@ export function generateMPDChildrenParser(
 }
 
 export function generateMPDAttrParser(
-  mpdChildren: IMPDChildren,
   mpdAttrs: IMPDAttributes,
   linearMemory: WebAssembly.Memory,
 ): IAttributeParser {
   let dataView;
-  const textDecoder = new TextDecoder();
-  return function onMPDAttribute(attr: number, ptr: number, len: number) {
+  return function onMPDAttribute(attr: number, ptr: number, len: number, value?: number) {
     switch (attr) {
       case AttributeName.Id:
-        mpdAttrs.id = parseString(textDecoder, linearMemory.buffer, ptr, len);
+        mpdAttrs.id = parseString(linearMemory.buffer, ptr, len);
         break;
       case AttributeName.Profiles:
-        mpdAttrs.profiles = parseString(textDecoder, linearMemory.buffer, ptr, len);
+        mpdAttrs.profiles = parseString(linearMemory.buffer, ptr, len);
         break;
       case AttributeName.Type:
-        mpdAttrs.type = parseString(textDecoder, linearMemory.buffer, ptr, len);
+        mpdAttrs.type = parseString(linearMemory.buffer, ptr, len);
         break;
       case AttributeName.AvailabilityStartTime: {
-        const startTime = parseString(textDecoder, linearMemory.buffer, ptr, len);
+        const startTime = parseString(linearMemory.buffer, ptr, len);
         mpdAttrs.availabilityStartTime = new Date(startTime).getTime() / 1000;
         break;
       }
       case AttributeName.AvailabilityEndTime: {
-        const endTime = parseString(textDecoder, linearMemory.buffer, ptr, len);
+        const endTime = parseString(linearMemory.buffer, ptr, len);
         mpdAttrs.availabilityEndTime = new Date(endTime).getTime() / 1000;
         break;
       }
       case AttributeName.PublishTime: {
-        const publishTime = parseString(textDecoder, linearMemory.buffer, ptr, len);
+        const publishTime = parseString(linearMemory.buffer, ptr, len);
         mpdAttrs.publishTime = new Date(publishTime).getTime() / 1000;
         break;
       }
       case AttributeName.MediaPresentationDuration:
-        dataView = new DataView(linearMemory.buffer);
-        mpdAttrs.mediaPresentationDuration = dataView.getFloat64(ptr, true);
+        mpdAttrs.mediaPresentationDuration = readFloat(value);
         break;
       case AttributeName.MinimumUpdatePeriod:
-        dataView = new DataView(linearMemory.buffer);
-        mpdAttrs.minimumUpdatePeriod = dataView.getFloat64(ptr, true);
+        mpdAttrs.minimumUpdatePeriod = readFloat(value);
         break;
       case AttributeName.MinBufferTime:
-        dataView = new DataView(linearMemory.buffer);
-        mpdAttrs.minBufferTime = dataView.getFloat64(ptr, true);
+        mpdAttrs.minBufferTime = readFloat(value);
         break;
       case AttributeName.TimeShiftBufferDepth:
-        dataView = new DataView(linearMemory.buffer);
-        mpdAttrs.timeShiftBufferDepth = dataView.getFloat64(ptr, true);
+        mpdAttrs.timeShiftBufferDepth = readFloat(value);
         break;
       case AttributeName.SuggestedPresentationDelay:
-        dataView = new DataView(linearMemory.buffer);
-        mpdAttrs.suggestedPresentationDelay = dataView.getFloat64(ptr, true);
+        mpdAttrs.suggestedPresentationDelay = readFloat(value);
         break;
       case AttributeName.MaxSegmentDuration:
-        dataView = new DataView(linearMemory.buffer);
-        mpdAttrs.maxSegmentDuration = dataView.getFloat64(ptr, true);
+        mpdAttrs.maxSegmentDuration = readFloat(value);
         break;
       case AttributeName.MaxSubsegmentDuration:
-        dataView = new DataView(linearMemory.buffer);
-        mpdAttrs.maxSubsegmentDuration = dataView.getFloat64(ptr, true);
+        mpdAttrs.maxSubsegmentDuration = readFloat(value);
         break;
-      case AttributeName.Location: {
-        const location = parseString(textDecoder, linearMemory.buffer, ptr, len);
-        mpdChildren.Location.push({ value: location });
-        break;
-      }
       case AttributeName.Namespace: {
         const xmlNs = { key: "", value: "" };
         dataView = new DataView(linearMemory.buffer);
@@ -188,12 +190,12 @@ export function generateMPDAttrParser(
         const keySize = dataView.getUint32(offset);
         offset += 4;
 
-        xmlNs.key = parseString(textDecoder, linearMemory.buffer, offset, keySize);
+        xmlNs.key = parseString(linearMemory.buffer, offset, keySize);
         offset += keySize;
 
         const valSize = dataView.getUint32(offset);
         offset += 4;
-        xmlNs.value = parseString(textDecoder, linearMemory.buffer, offset, valSize);
+        xmlNs.value = parseString(linearMemory.buffer, offset, valSize);
 
         if (mpdAttrs.namespaces === undefined) {
           mpdAttrs.namespaces = [xmlNs];
