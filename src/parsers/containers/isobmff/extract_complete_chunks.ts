@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { be4toi } from "../../../utils/byte_parsing.ts";
+import { be4toi, be8toi } from "../../../utils/byte_parsing.ts";
 import findCompleteBox from "./find_complete_box.ts";
 
 /**
@@ -42,7 +42,10 @@ export default function extractCompleteChunks<T extends ArrayBufferLike>(
       // no moof, not a media segment.
       break;
     }
-    const moofLen = be4toi(buffer, moofIndex + _position);
+    let moofLen = be4toi(buffer, moofIndex + _position);
+    if (moofLen === 1) {
+      moofLen = be8toi(buffer, moofIndex + _position + 8);
+    }
     const moofEnd = _position + moofIndex + moofLen;
     if (moofEnd > buffer.length) {
       // not a complete moof segment
@@ -54,7 +57,10 @@ export default function extractCompleteChunks<T extends ArrayBufferLike>(
       // no mdat, not a segment.
       break;
     }
-    const mdatLen = be4toi(buffer, mdatIndex + _position);
+    let mdatLen = be4toi(buffer, mdatIndex + _position);
+    if (mdatLen === 1) {
+      mdatLen = be8toi(buffer, mdatIndex + _position + 8);
+    }
     const mdatEnd = _position + mdatIndex + mdatLen;
     if (mdatEnd > buffer.length) {
       // not a complete mdat segment
@@ -85,7 +91,10 @@ export function extractInitSegment<T extends ArrayBufferLike>(
     // no moov, not an init segment.
     return [null, buffer];
   }
-  const moovLen = be4toi(buffer, moovIndex);
+  let moovLen = be4toi(buffer, moovIndex);
+  if (moovLen === 1) {
+    moovLen = be8toi(buffer, moovIndex + 8);
+  }
   const moovEnd = moovIndex + moovLen;
   if (moovEnd > buffer.length) {
     // not a complete moov segment
