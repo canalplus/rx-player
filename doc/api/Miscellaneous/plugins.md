@@ -459,6 +459,11 @@ The representationFilter will be called each time we load a
     characteristics of the track. (see
     [HDR support documentation](.././Miscellaneous/hdr.md#hdrinfo))
 
+  - `isSpatialAudio` (`Boolean|undefined`): If set to `true`, this `Representation` has
+    spatial audio (such as Dolby Atmos). Only relevant for audio tracks.
+
+    `undefined` if the Representation is not known to have spatial audio.
+
   - `contentProtections` (`Object|undefined`): Encryption information linked to this
     content.
 

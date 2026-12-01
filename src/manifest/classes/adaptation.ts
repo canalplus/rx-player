@@ -179,6 +179,7 @@ export default class Adaptation implements IAdaptationMetadata {
           width: representation.width,
           frameRate: representation.frameRate,
           hdrInfo: representation.hdrInfo,
+          isSpatialAudio: representation.isSpatialAudio,
         };
         if (representation.contentProtections !== undefined) {
           reprObject.contentProtections = {};

@@ -82,6 +82,7 @@ const mockDefaultRepresentationImpl = function (arg: IParsedRepresentation) {
   return {
     bitrate: arg.bitrate,
     id: arg.id,
+    isSpatialAudio: arg.isSpatialAudio,
     isSupported: true,
     isPlayable() {
       return true;
@@ -299,6 +300,35 @@ describe("Manifest - Adaptation", () => {
 
     expect(adaptation.getRepresentation("rep2")).toBe(undefined);
     expect(adaptation.getRepresentation("rep4")?.id).toEqual("rep4");
+  });
+
+  it("should pass isSpatialAudio to the representationFilter and let it exclude spatial Representations", () => {
+    mocks.fakeRepresentation.mockImplementation(mockDefaultRepresentationImpl);
+    const representations: IParsedRepresentation[] = [
+      {
+        bitrate: 10,
+        id: "spatial",
+        isSpatialAudio: true,
+        cdnMetadata: [],
+        index: minimalRepresentationIndex,
+      },
+      { bitrate: 20, id: "plain", cdnMetadata: [], index: minimalRepresentationIndex },
+    ];
+    const representationFilter = vi.fn((representation: IRepresentationFilterRepresentation) => {
+      expect(representation.isSpatialAudio).toBe(representation.id === "spatial" ? true : undefined);
+      return representation.isSpatialAudio !== true;
+    });
+    const args: IParsedAdaptation = {
+      id: "1",
+      language: "en",
+      representations,
+      type: "audio" as const,
+    };
+    const codecSupportCache = new CodecSupportCache([]);
+    const adaptation = new Adaptation(args, codecSupportCache, { representationFilter });
+
+    expect(representationFilter).toHaveBeenCalledTimes(2);
+    expect(adaptation.representations.map((r) => r.id)).toEqual(["plain"]);
   });
 
   it("should set an isDub value if one", () => {
