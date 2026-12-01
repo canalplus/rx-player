@@ -15,21 +15,17 @@
  */
 
 import log from "../../../log.ts";
-import assert from "../../../utils/assert.ts";
 import {
   be2toi,
   be3toi,
   be4toi,
   be4toiSigned,
   be8toi,
-  concat,
   itobe4,
   itobe8,
 } from "../../../utils/byte_parsing.ts";
-import isNullOrUndefined from "../../../utils/is_null_or_undefined.ts";
-import { hexToBytes, readNullTerminatedString } from "../../../utils/string_parsing.ts";
+import { readNullTerminatedString } from "../../../utils/string_parsing.ts";
 import { MAX_32_BIT_INT } from "./constants.ts";
-import { createBox } from "./create_box.ts";
 import { getPlayReadyKIDFromPrivateData } from "./drm/index.ts";
 import { getBoxContent, getBoxOffsets, getChildBox } from "./get_box.ts";
 import { getMDIA, getTRAF, getTRAFs } from "./read.ts";
@@ -442,53 +438,6 @@ function getMDHDTimescale(buffer: Uint8Array): number | undefined {
 }
 
 /**
- * Creates a PSSH box with the given systemId and data.
- * @param {Array.<Object>} psshInfo
- * @returns {Uint8Array}
- */
-function createPssh({ systemId, privateData }: IISOBMFFPSSHInfo): Uint8Array {
-  const _systemId = systemId.replace(/-/g, "");
-
-  assert(_systemId.length === 32);
-  return createBox(
-    "pssh",
-    concat(
-      4, // 4 initial zeroed bytes
-      hexToBytes(_systemId),
-      itobe4(privateData.length),
-      privateData,
-    ),
-  );
-}
-
-/**
- * Update ISOBMFF given to add a "pssh" box in the "moov" box for every content
- * protection in the psshList array given.
- * @param {Uint8Array} buf - the ISOBMFF file
- * @param {Array.<Object>} psshList
- * @returns {Uint8Array} - The new ISOBMFF generated.
- */
-function patchPssh(buf: Uint8Array, psshList: IISOBMFFPSSHInfo[]): Uint8Array {
-  if (isNullOrUndefined(psshList) || psshList.length === 0) {
-    return buf;
-  }
-
-  const moovOffsets = getBoxOffsets(buf, 0x6d6f6f76 /* = "moov" */);
-  if (moovOffsets === null) {
-    return buf;
-  }
-
-  const moov = buf.subarray(moovOffsets[0], moovOffsets[2]);
-  const moovArr = [moov];
-  for (let i = 0; i < psshList.length; i++) {
-    moovArr.push(createPssh(psshList[i]));
-  }
-  const newmoov = updateBoxLength(concat(...moovArr));
-
-  return concat(buf.subarray(0, moovOffsets[0]), newmoov, buf.subarray(moovOffsets[2]));
-}
-
-/**
  * Returns a new version of the given box with the size updated
  * so it reflects its actual size.
  *
@@ -690,7 +639,6 @@ export {
   getTrackFragmentDecodeTime,
   getDurationFromTrun,
   getSegmentsFromSidx,
-  patchPssh,
   updateBoxLength,
   parseEmsgBoxes,
   getTrunSamplesFromTraf,
