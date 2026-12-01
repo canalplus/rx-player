@@ -148,6 +148,57 @@ describe("DASH - text track parser - ISOBMFF media segments", () => {
     expect(res.segmentType === "media" && res.chunkData).toBe(textData);
   });
 
+  it.each([
+    { supplied: undefined, extracted: 1000, expected: 1000 },
+    { supplied: undefined, extracted: undefined, expected: undefined },
+    { supplied: 1000, extracted: 48000, expected: 1000 },
+  ])(
+    "should use timescale $expected when supplied $supplied and mdhd gives $extracted",
+    ({ supplied, extracted, expected }) => {
+      const data = new Uint8Array([0, 1, 2]);
+      const context = createContext({ isInit: false });
+      mocks.getMDHDTimescale.mockReturnValue(extracted);
+      parser({ data, isChunked: false }, context, supplied);
+      expect(mocks.getISOBMFFTimingInfos).toHaveBeenCalledWith(
+        data,
+        false,
+        context.segment,
+        expected,
+      );
+      expect(mocks.getISOBMFFEmbeddedTextTrackData).toHaveBeenCalledWith(
+        { segment: context.segment, codecs: context.chosenCodec, language: undefined },
+        data,
+        expected,
+        { time: 1, duration: 2 },
+        false,
+      );
+      expect(mocks.getMDHDTimescale).toHaveBeenCalledTimes(
+        supplied === undefined ? 1 : 0,
+      );
+    },
+  );
+
+  it("should still parse media if the fallback timescale cannot be read", () => {
+    const data = new Uint8Array([0, 1, 2]);
+    const context = createContext({ isInit: false });
+    const error = new Error("ISOBMFF: Size out of range");
+    mocks.getMDHDTimescale.mockImplementation(throwing(error));
+    const res = parser({ data, isChunked: false }, context, undefined);
+    expect(res.segmentType).toBe("media");
+    expect(mocks.getISOBMFFEmbeddedTextTrackData).toHaveBeenCalledWith(
+      { segment: context.segment, codecs: context.chosenCodec, language: undefined },
+      data,
+      undefined,
+      { time: 1, duration: 2 },
+      false,
+    );
+    expect(mocks.logWarn).toHaveBeenCalledWith(
+      "dash",
+      "Could not read mdhd timescale from text segment",
+      error,
+    );
+  });
+
   for (const thrown of THROWN_VALUES) {
     it(`should throw what reading the text data threw (thrown: ${String(thrown)})`, () => {
       mocks.getISOBMFFEmbeddedTextTrackData.mockImplementation(throwing(thrown));
