@@ -206,6 +206,10 @@ export default class BaseRepresentationIndex implements IRepresentationIndex {
 
     const presentationTimeOffset = index.presentationTimeOffset ?? 0;
     const indexTimeOffset = presentationTimeOffset - periodStart * timescale;
+    const isSelfInitializing =
+      index.initialization === undefined &&
+      index.indexRange === undefined &&
+      index.timeline === undefined;
 
     const initializationUrl =
       index.initialization?.media === undefined
@@ -225,8 +229,8 @@ export default class BaseRepresentationIndex implements IRepresentationIndex {
             representationBitrate,
           );
 
-    // TODO If indexRange is either undefined or behind the initialization segment
-    // the following logic will not work.
+    // TODO With a separate initialization, if indexRange is undefined or behind
+    // the initialization segment, the following logic will not work.
     // However taking the nth first bytes like `dash.js` does (where n = 1500) is
     // not straightforward as we would need to clean-up the segment after that.
     // The following logic corresponds to 100% of tested cases, so good enough for
@@ -241,7 +245,7 @@ export default class BaseRepresentationIndex implements IRepresentationIndex {
     this._index = {
       indexRange: index.indexRange,
       indexTimeOffset,
-      initialization: { url: initializationUrl, range },
+      initialization: isSelfInitializing ? null : { url: initializationUrl, range },
       segmentUrlTemplate,
       startNumber: index.startNumber,
       endNumber: index.endNumber,
@@ -253,6 +257,18 @@ export default class BaseRepresentationIndex implements IRepresentationIndex {
     this._scaledPeriodEnd = isNullOrUndefined(periodEnd)
       ? undefined
       : toIndexTime(periodEnd, this._index);
+    if (isSelfInitializing) {
+      // Without a separate initialization or index range, request the whole
+      // resource as one media segment, including its initialization data.
+      this._index.timeline.push({
+        start: this._scaledPeriodStart,
+        duration:
+          this._scaledPeriodEnd === undefined
+            ? Number.MAX_VALUE
+            : this._scaledPeriodEnd - this._scaledPeriodStart,
+        repeatCount: 0,
+      });
+    }
     this._isInitialized = this._index.timeline.length > 0;
     this._isEMSGWhitelisted = isEMSGWhitelisted;
   }
@@ -316,9 +332,12 @@ export default class BaseRepresentationIndex implements IRepresentationIndex {
 
   /**
    * Returns last position in index.
-   * @returns {Number|null}
+   * @returns {Number|null|undefined}
    */
-  getLastAvailablePosition(): number | null {
+  getLastAvailablePosition(): number | null | undefined {
+    if (this._index.initialization === null && this._scaledPeriodEnd === undefined) {
+      return undefined;
+    }
     const { timeline } = this._index;
     if (timeline.length === 0) {
       return null;
@@ -336,7 +355,7 @@ export default class BaseRepresentationIndex implements IRepresentationIndex {
    * all segments are available.
    * @returns {number|null|undefined}
    */
-  getEnd(): number | null {
+  getEnd(): number | null | undefined {
     return this.getLastAvailablePosition();
   }
 
@@ -391,7 +410,8 @@ export default class BaseRepresentationIndex implements IRepresentationIndex {
   }
 
   /**
-   * No segment in a `BaseRepresentationIndex` are known initially.
+   * Indexed segments are not known initially unless a timeline was supplied.
+   * Whole-resource media segments are already initialized during construction.
    * It is only defined generally in an "index segment" that will thus need to
    * be first loaded and parsed.
    *

@@ -161,6 +161,104 @@ describe("DASH - text track parser - ISOBMFF media segments", () => {
     expect(res.segmentType === "media" && res.chunkData).toBe(textData);
   });
 
+  it("should read the timescale from mdhd when none was supplied", () => {
+    const data = new Uint8Array([0, 1, 2]);
+    vi.mocked(getMDHDTimescale).mockReturnValue(1000);
+    parser({ data, isChunked: false }, mediaContext, undefined);
+    expect(getISOBMFFTimingInfos).toHaveBeenCalledWith(
+      data,
+      false,
+      mediaContext.segment,
+      1000,
+    );
+    expect(getISOBMFFEmbeddedTextTrackData).toHaveBeenCalledWith(
+      {
+        segment: mediaContext.segment,
+        codecs: mediaContext.chosenCodec,
+        language: undefined,
+      },
+      data,
+      1000,
+      { time: 1, duration: 2 },
+      false,
+    );
+    expect(getMDHDTimescale).toHaveBeenCalledOnce();
+  });
+
+  it("should pass on an undefined timescale when there is no mdhd", () => {
+    const data = new Uint8Array([0, 1, 2]);
+    vi.mocked(getMDHDTimescale).mockReturnValue(undefined);
+    parser({ data, isChunked: false }, mediaContext, undefined);
+    expect(getISOBMFFTimingInfos).toHaveBeenCalledWith(
+      data,
+      false,
+      mediaContext.segment,
+      undefined,
+    );
+    expect(getISOBMFFEmbeddedTextTrackData).toHaveBeenCalledWith(
+      {
+        segment: mediaContext.segment,
+        codecs: mediaContext.chosenCodec,
+        language: undefined,
+      },
+      data,
+      undefined,
+      { time: 1, duration: 2 },
+      false,
+    );
+    expect(getMDHDTimescale).toHaveBeenCalledOnce();
+  });
+
+  it("should use the supplied timescale without reading mdhd", () => {
+    const data = new Uint8Array([0, 1, 2]);
+    vi.mocked(getMDHDTimescale).mockReturnValue(48000);
+    parser({ data, isChunked: false }, mediaContext, 1000);
+    expect(getISOBMFFTimingInfos).toHaveBeenCalledWith(
+      data,
+      false,
+      mediaContext.segment,
+      1000,
+    );
+    expect(getISOBMFFEmbeddedTextTrackData).toHaveBeenCalledWith(
+      {
+        segment: mediaContext.segment,
+        codecs: mediaContext.chosenCodec,
+        language: undefined,
+      },
+      data,
+      1000,
+      { time: 1, duration: 2 },
+      false,
+    );
+    expect(getMDHDTimescale).not.toHaveBeenCalled();
+  });
+
+  it("should still parse media if the fallback timescale cannot be read", () => {
+    const data = new Uint8Array([0, 1, 2]);
+    const error = new Error("ISOBMFF: Size out of range");
+    vi.mocked(getMDHDTimescale).mockImplementation(() => {
+      throw error;
+    });
+    const res = parser({ data, isChunked: false }, mediaContext, undefined);
+    expect(res.segmentType).toBe("media");
+    expect(getISOBMFFEmbeddedTextTrackData).toHaveBeenCalledWith(
+      {
+        segment: mediaContext.segment,
+        codecs: mediaContext.chosenCodec,
+        language: undefined,
+      },
+      data,
+      undefined,
+      { time: 1, duration: 2 },
+      false,
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      "dash",
+      "Could not read mdhd timescale from text segment",
+      error,
+    );
+  });
+
   for (const thrown of THROWN_VALUES) {
     it(`should throw what reading the text data threw (thrown: ${String(thrown)})`, () => {
       vi.mocked(getISOBMFFEmbeddedTextTrackData).mockImplementation(() => {

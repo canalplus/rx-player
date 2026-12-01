@@ -358,6 +358,66 @@ describe("DASH - audio/video segment parser - media segments", () => {
     expect(getKeyIdFromInitSegment).not.toHaveBeenCalled();
   });
 
+  it("should read the timescale from mdhd when none was supplied", () => {
+    const data = new Uint8Array([0, 1, 2]);
+    vi.mocked(getMDHDTimescale).mockReturnValue(48000);
+    parser({ data, isChunked: false }, mediaContext, undefined);
+    expect(getISOBMFFTimingInfos).toHaveBeenCalledWith(
+      data,
+      false,
+      mediaContext.segment,
+      48000,
+    );
+    expect(getMDHDTimescale).toHaveBeenCalledOnce();
+  });
+
+  it("should pass on an undefined timescale when there is no mdhd", () => {
+    const data = new Uint8Array([0, 1, 2]);
+    vi.mocked(getMDHDTimescale).mockReturnValue(undefined);
+    parser({ data, isChunked: false }, mediaContext, undefined);
+    expect(getISOBMFFTimingInfos).toHaveBeenCalledWith(
+      data,
+      false,
+      mediaContext.segment,
+      undefined,
+    );
+    expect(getMDHDTimescale).toHaveBeenCalledOnce();
+  });
+
+  it("should use the supplied timescale without reading mdhd", () => {
+    const data = new Uint8Array([0, 1, 2]);
+    vi.mocked(getMDHDTimescale).mockReturnValue(48000);
+    parser({ data, isChunked: false }, mediaContext, 90000);
+    expect(getISOBMFFTimingInfos).toHaveBeenCalledWith(
+      data,
+      false,
+      mediaContext.segment,
+      90000,
+    );
+    expect(getMDHDTimescale).not.toHaveBeenCalled();
+  });
+
+  it("should still parse media if the fallback timescale cannot be read", () => {
+    const data = new Uint8Array([0, 1, 2]);
+    const error = new Error("ISOBMFF: Size out of range");
+    vi.mocked(getMDHDTimescale).mockImplementation(() => {
+      throw error;
+    });
+    const res = parser({ data, isChunked: false }, mediaContext, undefined);
+    expect(res.segmentType).toBe("media");
+    expect(getISOBMFFTimingInfos).toHaveBeenCalledWith(
+      data,
+      false,
+      mediaContext.segment,
+      undefined,
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      "dash",
+      "Could not read mdhd timescale from segment",
+      error,
+    );
+  });
+
   for (const thrown of THROWN_VALUES) {
     it(`should give no event but timing information if emsg cannot be read (thrown: ${String(thrown)})`, () => {
       vi.mocked(parseEmsgBoxes).mockImplementation(() => {
