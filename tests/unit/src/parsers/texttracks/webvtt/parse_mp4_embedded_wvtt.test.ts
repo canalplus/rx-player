@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createBox } from "../../../../../../src/parsers/containers/isobmff/create_box.ts";
 import parseMp4EmbeddedWebVtt from "../../../../../../src/parsers/texttracks/webvtt/parse_mp4_embedded_wvtt.ts";
-import { concat, itobe4 } from "../../../../../../src/utils/byte_parsing.ts";
+import { concat, itobe4, itobe8 } from "../../../../../../src/utils/byte_parsing.ts";
 import { strToUtf8 } from "../../../../../../src/utils/string_parsing.ts";
 
 const logWarn = vi.hoisted(() => vi.fn());
+const logError = vi.hoisted(() => vi.fn());
 vi.mock("../../../../../../src/log", () => ({
-  default: { warn: logWarn, debug: vi.fn(), error: vi.fn(), info: vi.fn() },
+  default: { warn: logWarn, debug: vi.fn(), error: logError, info: vi.fn() },
 }));
 
 /** A `free` box announcing a size of 5, smaller than its header. */
@@ -74,6 +75,53 @@ describe("parseMp4EmbeddedWebVtt", () => {
     ]);
     expect(logWarn).not.toHaveBeenCalled();
   });
+
+  it("should parse an extended vttc followed by a regular vttc in the same sample", () => {
+    // Fail on lost box alignment instead of letting the old loop run indefinitely.
+    logError.mockImplementation(() => {
+      throw new Error("Unexpected WebVTT parsing error");
+    });
+    const payload = createBox("payl", strToUtf8("first"));
+    const extendedVttc = concat(
+      itobe4(1),
+      strToUtf8("vttc"),
+      itobe8(16 + payload.length),
+      payload,
+    );
+    const sample = concat(extendedVttc, vttc2);
+    const moof = createMoof(1000, [{ duration: 500, size: sample.length }]);
+    expect(
+      parseMp4EmbeddedWebVtt(
+        concat(moof, createBox("mdat", sample)),
+        1000,
+        0,
+        cueProducer,
+      ),
+    ).toEqual([firstCue, { start: 1, end: 1.5, payload: ["second"] }]);
+  });
+
+  it.each(["vttc", "vtte"])(
+    "should skip an empty extended %s between regular cues",
+    (name) => {
+      logError.mockImplementation(() => {
+        throw new Error("Unexpected WebVTT parsing error");
+      });
+      const emptyBox = concat(itobe4(1), strToUtf8(name), itobe8(16));
+      const moof = createMoof(1000, [
+        { duration: 500, size: vttc1.length },
+        { duration: 250, size: emptyBox.length },
+        { duration: 500, size: vttc2.length },
+      ]);
+      expect(
+        parseMp4EmbeddedWebVtt(
+          concat(moof, createBox("mdat", concat(vttc1, emptyBox, vttc2))),
+          1000,
+          0,
+          cueProducer,
+        ),
+      ).toEqual([firstCue, { start: 1.75, end: 2.25, payload: ["second"] }]);
+    },
+  );
 
   it("should keep cues read before a later moof with a size smaller than its header", () => {
     const data = concat(
