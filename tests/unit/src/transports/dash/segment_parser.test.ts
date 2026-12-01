@@ -244,6 +244,49 @@ describe("DASH - audio/video segment parser - media segments", () => {
     expect(mocks.getKeyIdFromInitSegment).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { supplied: undefined, extracted: 48000, expected: 48000 },
+    { supplied: undefined, extracted: undefined, expected: undefined },
+    { supplied: 90000, extracted: 48000, expected: 90000 },
+  ])(
+    "should use timescale $expected when supplied $supplied and mdhd gives $extracted",
+    ({ supplied, extracted, expected }) => {
+      const data = new Uint8Array([0, 1, 2]);
+      const context = createContext({ isInit: false }, "video/mp4");
+      mocks.getMDHDTimescale.mockReturnValue(extracted);
+      parser({ data, isChunked: false }, context, supplied);
+      expect(mocks.getISOBMFFTimingInfos).toHaveBeenCalledWith(
+        data,
+        false,
+        context.segment,
+        expected,
+      );
+      expect(mocks.getMDHDTimescale).toHaveBeenCalledTimes(
+        supplied === undefined ? 1 : 0,
+      );
+    },
+  );
+
+  it("should still parse media if the fallback timescale cannot be read", () => {
+    const data = new Uint8Array([0, 1, 2]);
+    const context = createContext({ isInit: false }, "video/mp4");
+    const error = new Error("ISOBMFF: Size out of range");
+    mocks.getMDHDTimescale.mockImplementation(throwing(error));
+    const res = parser({ data, isChunked: false }, context, undefined);
+    expect(res.segmentType).toBe("media");
+    expect(mocks.getISOBMFFTimingInfos).toHaveBeenCalledWith(
+      data,
+      false,
+      context.segment,
+      undefined,
+    );
+    expect(mocks.logWarn).toHaveBeenCalledWith(
+      "dash",
+      "Could not read mdhd timescale from segment",
+      error,
+    );
+  });
+
   for (const thrown of THROWN_VALUES) {
     it(`should give no event but timing information if emsg cannot be read (thrown: ${String(thrown)})`, () => {
       mocks.parseEmsgBoxes.mockImplementation(throwing(thrown));
