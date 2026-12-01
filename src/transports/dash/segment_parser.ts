@@ -101,6 +101,8 @@ export default function generateAudioVideoSegmentParser({
     if (seemsToBeMP4) {
       const psshInfo = extractPssh(chunkData);
       let keyId;
+      // TODO: Also extract the key ID and patch Dolby Vision metadata for
+      // self-initializing media segments.
       if (segment.isInit) {
         try {
           keyId = getKeyIdFromInitSegment(chunkData) ?? undefined;
@@ -122,8 +124,22 @@ export default function generateAudioVideoSegmentParser({
     }
 
     if (!segment.isInit) {
+      let timescale = initTimescale;
+      if (timescale === undefined && seemsToBeMP4) {
+        // NOTE: This assumes self-initializing media is loaded as a whole;
+        // the extracted timescale is not retained across chunks.
+        try {
+          timescale = getMDHDTimescale(chunkData);
+        } catch (err) {
+          logger.warn(
+            "dash",
+            "Could not read mdhd timescale from segment",
+            err instanceof Error ? err : "",
+          );
+        }
+      }
       const chunkInfos = seemsToBeMP4
-        ? getISOBMFFTimingInfos(chunkData, isChunked, segment, initTimescale)
+        ? getISOBMFFTimingInfos(chunkData, isChunked, segment, timescale)
         : null; // TODO extract time info from webm
       const chunkOffset = segment.timestampOffset ?? 0;
 
