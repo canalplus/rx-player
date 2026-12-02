@@ -35,15 +35,25 @@ function createMoof(
   beforeTraf: Uint8Array = new Uint8Array(0),
 ): Uint8Array {
   const tfdt = createBox("tfdt", concat([0, 0, 0, 0], itobe4(decodeTime)));
-  const trun = createBox(
+  return createBox(
+    "moof",
+    concat(beforeTraf, createBox("traf", concat(tfdt, createTrun(samples)))),
+  );
+}
+
+function createTrun(
+  samples: Array<{ duration: number; size: number }>,
+  dataOffset?: number,
+): Uint8Array {
+  return createBox(
     "trun",
     concat(
-      [0, 0, 0x03, 0x00], // version 0, sample duration and sample size present
+      [0, 0, 0x03, dataOffset === undefined ? 0 : 1],
       itobe4(samples.length),
+      dataOffset === undefined ? [] : itobe4(dataOffset),
       ...samples.map((s) => concat(itobe4(s.duration), itobe4(s.size))),
     ),
   );
-  return createBox("moof", concat(beforeTraf, createBox("traf", concat(tfdt, trun))));
 }
 
 function cueProducer(cue: { start: number; end: number; payload: string[] }) {
@@ -74,6 +84,62 @@ describe("parseMp4EmbeddedWebVtt", () => {
       { start: 1.5, end: 1.75, payload: ["second"] },
     ]);
     expect(logWarn).not.toHaveBeenCalled();
+  });
+
+  it("uses each moof's own decode time and media data", () => {
+    const secondSegment = concat(
+      createMoof(3000, [{ duration: 250, size: vttc2.length }]),
+      createBox("mdat", vttc2),
+    );
+    expect(
+      parseMp4EmbeddedWebVtt(concat(firstSegment, secondSegment), 1000, 0, cueProducer),
+    ).toEqual([firstCue, { start: 3, end: 3.25, payload: ["second"] }]);
+  });
+
+  it("locates runs from their moof and continues a run with no explicit offset", () => {
+    const third = createVttc("third");
+    const tfhd = createBox("tfhd", concat([0, 0x02, 0, 0], itobe4(1)));
+    const tfdt = createBox("tfdt", concat([0, 0, 0, 0], itobe4(3000)));
+    const makeMoof = (firstRunOffset: number, lastRunOffset: number) =>
+      createBox(
+        "moof",
+        createBox(
+          "traf",
+          concat(
+            tfhd,
+            tfdt,
+            createTrun([{ duration: 250, size: vttc1.length }], firstRunOffset),
+            createTrun([{ duration: 250, size: vttc2.length }]),
+            createTrun([{ duration: 250, size: third.length }], lastRunOffset),
+          ),
+        ),
+      );
+    const prefix = Uint8Array.of(1, 2, 3);
+    const firstMdat = createBox("mdat", concat(prefix, vttc1, vttc2));
+    const moofLength = makeMoof(0, 0).length;
+    const moof = makeMoof(
+      moofLength + 8 + prefix.length,
+      moofLength + firstMdat.length + 8,
+    );
+    const segment = concat(firstSegment, moof, firstMdat, createBox("mdat", third));
+    expect(parseMp4EmbeddedWebVtt(segment, 1000, 0, cueProducer)).toEqual([
+      firstCue,
+      { start: 3, end: 3.25, payload: ["first"] },
+      { start: 3.25, end: 3.5, payload: ["second"] },
+      { start: 3.5, end: 3.75, payload: ["third"] },
+    ]);
+  });
+
+  it("keeps a malformed cue box within its declared sample", () => {
+    const truncatedBox = concat(itobe4(8 + vttc2.length), strToUtf8("vttc"));
+    const moof = createMoof(1000, [
+      { duration: 500, size: truncatedBox.length },
+      { duration: 250, size: vttc2.length },
+    ]);
+    const mdat = createBox("mdat", concat(truncatedBox, vttc2));
+    expect(parseMp4EmbeddedWebVtt(concat(moof, mdat), 1000, 0, cueProducer)).toEqual([
+      { start: 1.5, end: 1.75, payload: ["second"] },
+    ]);
   });
 
   it("should parse an extended vttc followed by a regular vttc in the same sample", () => {
