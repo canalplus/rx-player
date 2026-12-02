@@ -314,10 +314,14 @@ describe("Manifest - Adaptation", () => {
       },
       { bitrate: 20, id: "plain", cdnMetadata: [], index: minimalRepresentationIndex },
     ];
-    const representationFilter = vi.fn((representation: IRepresentationFilterRepresentation) => {
-      expect(representation.isSpatialAudio).toBe(representation.id === "spatial" ? true : undefined);
-      return representation.isSpatialAudio !== true;
-    });
+    const representationFilter = vi.fn(
+      (representation: IRepresentationFilterRepresentation) => {
+        expect(representation.isSpatialAudio).toBe(
+          representation.id === "spatial" ? true : undefined,
+        );
+        return representation.isSpatialAudio !== true;
+      },
+    );
     const args: IParsedAdaptation = {
       id: "1",
       language: "en",
