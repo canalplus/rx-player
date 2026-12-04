@@ -354,9 +354,8 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       let isWaitingOnInitSegment = false;
 
       canceller.signal.register(() => {
-        contentInfo.mediaSegmentRequest = null;
-        if (isComplete) {
-          return;
+        if (contentInfo.mediaSegmentRequest?.canceller === canceller) {
+          contentInfo.mediaSegmentRequest = null;
         }
         if (contentInfo.mediaSegmentAwaitingInitMetadata === segment.id) {
           contentInfo.mediaSegmentAwaitingInitMetadata = null;
@@ -364,6 +363,18 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         isComplete = true;
         isWaitingOnInitSegment = false;
       });
+
+      const stopQueueAndEmitError = (error: unknown, failureReason: string): void => {
+        if (isComplete || canceller.isUsed()) {
+          return;
+        }
+        isComplete = true;
+        this.stop(failureReason);
+        // A completed load may still have callbacks waiting for init metadata.
+        canceller.cancel(failureReason);
+        this.trigger("error", error);
+      };
+
       const emitChunk = (
         parsed: ISegmentParserParsedInitChunk<T> | ISegmentParserParsedMediaChunk<T>,
       ): void => {
@@ -419,8 +430,24 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           ): void => {
             const initTimescale = initSegmentInfoRef.getValue();
             if (initTimescale !== undefined) {
-              emitChunk(parse(initTimescale ?? undefined));
-            } else {
+              if (isComplete) {
+                return;
+              }
+              try {
+                const parsed = parse(initTimescale ?? undefined);
+                emitChunk(parsed);
+              } catch (error) {
+                if (
+                  this._currentContentInfo !== contentInfo ||
+                  (isWaitingOnInitSegment &&
+                    downloadQueue.getValue().segmentQueue[0]?.segment.id !== segment.id)
+                ) {
+                  canceller.cancel("SegmentQueue obsolete media segment");
+                } else {
+                  stopQueueAndEmitError(error, "SegmentQueue media processing failure");
+                }
+              }
+            } else if (!isComplete) {
               isWaitingOnInitSegment = true;
 
               // We could also technically call `waitUntilDefined` in both cases,
@@ -429,7 +456,27 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               // boolean which is a very important variable.
               initSegmentInfoRef.waitUntilDefined(
                 (actualTimescale) => {
-                  emitChunk(parse(actualTimescale ?? undefined));
+                  if (isComplete) {
+                    return;
+                  }
+                  try {
+                    const parsed = parse(actualTimescale ?? undefined);
+                    emitChunk(parsed);
+                  } catch (error) {
+                    if (
+                      this._currentContentInfo !== contentInfo ||
+                      (isWaitingOnInitSegment &&
+                        downloadQueue.getValue().segmentQueue[0]?.segment.id !==
+                          segment.id)
+                    ) {
+                      canceller.cancel("SegmentQueue obsolete media segment");
+                    } else {
+                      stopQueueAndEmitError(
+                        error,
+                        "SegmentQueue media processing failure",
+                      );
+                    }
+                  }
                 },
                 { clearSignal: canceller.signal },
               );
@@ -438,6 +485,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 
           /** Callback called after all chunks have been sent. */
           onAllChunksReceived: (): void => {
+            if (isComplete) {
+              return;
+            }
             if (!isWaitingOnInitSegment) {
               this.trigger("fullyLoadedSegment", segment);
             } else {
@@ -458,6 +508,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
            * requests are scheduled. It is used to schedule the next segment.
            */
           beforeEnded: (): void => {
+            if (isComplete) {
+              return;
+            }
             unlinkCanceller();
             contentInfo.mediaSegmentRequest = null;
 
@@ -475,14 +528,12 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 
       request.catch((error: unknown) => {
         unlinkCanceller();
-        if (!isComplete) {
-          isComplete = true;
-          this.stop("request err");
-          this.trigger("error", error);
-        }
+        stopQueueAndEmitError(error, "request err");
       });
 
-      contentInfo.mediaSegmentRequest = { segment, priority, request, canceller };
+      if (!isComplete) {
+        contentInfo.mediaSegmentRequest = { segment, priority, request, canceller };
+      }
     };
     recursivelyRequestSegments();
   }
@@ -527,6 +578,15 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
      */
     let isComplete = false;
 
+    const stopQueueAndEmitError = (error: unknown, failureReason: string): void => {
+      if (isComplete || canceller.isUsed()) {
+        return;
+      }
+      isComplete = true;
+      this.stop(failureReason);
+      this.trigger("error", error);
+    };
+
     const request = this._segmentFetcher.createRequest(
       context,
       priority,
@@ -544,20 +604,25 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           contentInfo.initSegmentRequest = null;
           isComplete = true;
         },
-        onChunk: (
-          parse: (
-            x: undefined,
-          ) => ISegmentParserParsedInitChunk<T> | ISegmentParserParsedMediaChunk<T>,
-        ): void => {
-          const parsed = parse(undefined);
-          assert(parsed.segmentType === "init", "Should have loaded an init segment.");
-          this.trigger("parsedInitSegment", objectAssign({}, parsed, { segment }));
-          if (parsed.segmentType === "init") {
-            initSegmentInfoRef.setValue(parsed.initTimescale ?? null);
+        onChunk: (parse): void => {
+          if (isComplete) {
+            return;
+          }
+          try {
+            const parsed = parse(undefined);
+            assert(parsed.segmentType === "init", "Should have loaded an init segment.");
+            this.trigger("parsedInitSegment", objectAssign({}, parsed, { segment }));
+            if (parsed.segmentType === "init") {
+              initSegmentInfoRef.setValue(parsed.initTimescale ?? null);
+            }
+          } catch (error) {
+            stopQueueAndEmitError(error, "SegmentQueue init processing failure");
           }
         },
         onAllChunksReceived: (): void => {
-          this.trigger("fullyLoadedSegment", segment);
+          if (!isComplete) {
+            this.trigger("fullyLoadedSegment", segment);
+          }
         },
       },
       canceller.signal,
@@ -565,11 +630,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 
     request.catch((error: unknown) => {
       unlinkCanceller();
-      if (!isComplete) {
-        isComplete = true;
-        this.stop("request err");
-        this.trigger("error", error);
-      }
+      stopQueueAndEmitError(error, "request err");
     });
 
     canceller.signal.register(() => {
@@ -580,7 +641,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       isComplete = true;
     });
 
-    contentInfo.initSegmentRequest = { segment, priority, request, canceller };
+    if (!isComplete) {
+      contentInfo.initSegmentRequest = { segment, priority, request, canceller };
+    }
   }
 }
 
