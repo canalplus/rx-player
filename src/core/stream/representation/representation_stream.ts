@@ -275,12 +275,18 @@ export default function RepresentationStream<TSegmentDataType>(
         initSegment: neededInitSegment,
         segmentQueue: neededSegments,
       });
+      if (canceller.signal.isCancelled()) {
+        return; // previous call has stopped loading operations by side-effect
+      }
     } else if (terminateVal.urgent) {
       log.debug("Stream", "Urgent switch, terminate now.", {
         bufferType,
         representationBitrate: content.representation.bitrate,
       });
       segmentsToLoadRef.setValue({ initSegment: null, segmentQueue: [] });
+      if (canceller.signal.isCancelled()) {
+        return; // previous call has stopped loading operations by side-effect
+      }
       segmentsToLoadRef.finish();
       canceller.cancel(terminateVal.reason);
       callbacks.terminating();
@@ -307,6 +313,9 @@ export default function RepresentationStream<TSegmentDataType>(
         initSegment: nextInit,
         segmentQueue: nextQueue,
       });
+      if (canceller.signal.isCancelled()) {
+        return; // previous call has stopped loading operations by side-effect
+      }
       if (nextQueue.length === 0 && nextInit === null) {
         log.debug("Stream", "No request left, terminate", {
           bufferType,

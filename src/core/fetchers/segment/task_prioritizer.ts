@@ -267,25 +267,26 @@ export default class TaskPrioritizer<T> {
    * while this method is called.
    */
   private _loopThroughWaitingQueue(): void {
-    const minWaitingPriority = this._waitingQueue.reduce((acc: number | null, elt) => {
-      return acc === null || acc > elt.priority ? elt.priority : acc;
-    }, null);
-    if (
-      minWaitingPriority === null ||
-      (this._minPendingPriority !== null && this._minPendingPriority < minWaitingPriority)
-    ) {
-      return;
-    }
-    for (let i = 0; i < this._waitingQueue.length; i++) {
-      const priorityToCheck =
-        this._minPendingPriority === null
-          ? minWaitingPriority
-          : Math.min(this._minPendingPriority, minWaitingPriority);
-      const elt = this._waitingQueue[i];
-      if (elt.priority <= priorityToCheck) {
-        this._findAndRunWaitingQueueTask(i);
-        i--; // previous operation should have removed that element from the
-        // the waiting queue
+    while (true) {
+      const minWaitingPriority = this._waitingQueue.reduce((acc: number | null, elt) => {
+        return acc === null || acc > elt.priority ? elt.priority : acc;
+      }, null);
+      if (
+        minWaitingPriority === null ||
+        (this._minPendingPriority !== null &&
+          this._minPendingPriority < minWaitingPriority)
+      ) {
+        return;
+      }
+      // Starting a task calls external code, which may update both queues (e.g.
+      // by ending or adding tasks). Re-compute everything from the current state
+      // after each started task.
+      const index = arrayFindIndex(
+        this._waitingQueue,
+        (elt) => elt.priority === minWaitingPriority,
+      );
+      if (!this._findAndRunWaitingQueueTask(index)) {
+        return;
       }
     }
   }
