@@ -6,7 +6,9 @@ import type {
   ISegmentContext,
   ISegmentLoaderCallbacks,
 } from "../../../../../src/transports/types.ts";
-import TaskCanceller from "../../../../../src/utils/task_canceller.ts";
+import TaskCanceller, {
+  CancellationError,
+} from "../../../../../src/utils/task_canceller.ts";
 
 describe("DASH segment loader", () => {
   it("should call the custom segmentLoader in low-latency mode", async () => {
@@ -226,6 +228,30 @@ describe("DASH segment loader", () => {
         createCallbacks(),
       ),
     ).rejects.toMatchObject({ message: "Custom error", canRetry: true });
+  });
+
+  it("should reject on cancellation even if the custom loader's abort throws", async () => {
+    const customSegmentLoader: ICustomSegmentLoader = () => {
+      return () => {
+        throw new Error("Abort failed");
+      };
+    };
+    const loader = generateSegmentLoader({
+      lowLatencyMode: true,
+      segmentLoader: customSegmentLoader,
+    });
+    const canceller = new TaskCanceller("test");
+
+    const request = loader(
+      { baseUrl: "https://example.com/", id: "cdn" },
+      createSegmentContext(),
+      { cmcdPayload: undefined },
+      canceller.signal,
+      createCallbacks(),
+    );
+    canceller.cancel("test");
+
+    await expect(request).rejects.toBeInstanceOf(CancellationError);
   });
 
   it("should format an error synchronously thrown by the custom loader", async () => {
