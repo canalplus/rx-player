@@ -1,8 +1,20 @@
+import { readFileSync } from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const BASE_URL = "/DASH_static_SegmentBase/media/";
+
+const timelineAudioDirectory = path.join(
+  currentDirectory,
+  "../DASH_static_SegmentTimeline/media/dash",
+);
+const timelineAudioInit = readFileSync(
+  path.join(timelineAudioDirectory, "ateam-audio=128000.dash"),
+);
+const timelineAudioSegment = readFileSync(
+  path.join(timelineAudioDirectory, "ateam-audio=128000-0.dash"),
+);
 
 const mp4AudioSegments = ["deu", "eng", "fra", "ita", "spa"].map((lang) => {
   return {
@@ -68,6 +80,22 @@ export default [
     url: BASE_URL + "broken_sidx.mpd",
     path: path.join(currentDirectory, "./media/broken_sidx.mpd"),
     contentType: "application/dash+xml",
+  },
+
+  {
+    url: BASE_URL + "without_sidx.mpd",
+    path: path.join(currentDirectory, "./media/without_sidx.mpd"),
+    contentType: "application/dash+xml",
+  },
+  {
+    url: BASE_URL + "without_sidx_segment_list.mpd",
+    path: path.join(currentDirectory, "./media/without_sidx_segment_list.mpd"),
+    contentType: "application/dash+xml",
+  },
+  {
+    url: BASE_URL + "without_sidx.mp4",
+    // Start at the moof, after the media fragment's styp, free and sidx boxes.
+    data: Buffer.concat([timelineAudioInit, timelineAudioSegment.subarray(108)]),
   },
 
   ...mp4AudioSegments,
