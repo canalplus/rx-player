@@ -3,6 +3,7 @@ import SegmentQueue from "../../../../../../src/core/fetchers/segment/segment_qu
 import type { ISegmentQueueContext } from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
 import noop from "../../../../../../src/utils/noop.ts";
 import SharedReference from "../../../../../../src/utils/reference.ts";
+import type { CancellationSignal } from "../../../../../../src/utils/task_canceller.ts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -554,4 +555,129 @@ describe("SegmentQueue", () => {
       expect(parsedMediaHandler).toHaveBeenCalled();
     });
   });
+
+  it.each([false, true])(
+    "reports the parse error with deferred parsing set to %s",
+    async (deferred) => {
+      let finishLoad!: () => void;
+      mockCreateRequest.mockImplementationOnce(
+        (
+          _content: unknown,
+          _priority: number,
+          _callbacks: unknown,
+          signal: CancellationSignal,
+        ) =>
+          new Promise<void>((resolve, reject) => {
+            finishLoad = resolve;
+            signal.register(reject);
+          }),
+      );
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), deferred, undefined);
+      const onError = vi.fn();
+      const onFullyLoaded = vi.fn();
+      queue.addEventListener("error", onError);
+      queue.addEventListener("fullyLoadedSegment", onFullyLoaded);
+      downloadQueue.setValue({
+        initSegment: deferred
+          ? { segment: makeSegment("init") as any, priority: 0 }
+          : null,
+        segmentQueue: [{ segment: makeSegment("media") as any, priority: 1 }],
+      });
+
+      const parseError = new Error("Cannot parse the chunk");
+      const mediaCallbacks = captureRequestCallbacks(0);
+      mediaCallbacks.onChunk(() => {
+        throw parseError;
+      });
+      if (deferred) {
+        mediaCallbacks.onAllChunksReceived();
+        mediaCallbacks.beforeEnded();
+        finishLoad();
+        await Promise.resolve();
+        expect(onError).not.toHaveBeenCalled();
+        captureRequestCallbacks(1).onChunk(
+          () => ({ segmentType: "init", initTimescale: 90000 }) as any,
+        );
+      } else {
+        mediaCallbacks.onAllChunksReceived();
+        mediaCallbacks.beforeEnded();
+        await Promise.resolve();
+      }
+
+      expect(onError).toHaveBeenCalledExactlyOnceWith(parseError);
+      expect(onFullyLoaded).not.toHaveBeenCalled();
+    },
+  );
+
+  it("ignores an init processing failure after cancellation during startup", async () => {
+    const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+    const downloadQueue = queue.resetForContent(makeContent(), true, undefined);
+    const onError = vi.fn();
+    const replacement = makeSegment("replacement");
+    queue.addEventListener("error", onError);
+    queue.addEventListener("parsedInitSegment", () => {
+      const nextQueue = queue.resetForContent(makeContent(), false, undefined);
+      nextQueue.setValue({
+        initSegment: null,
+        segmentQueue: [{ segment: replacement as any, priority: 1 }],
+      });
+      throw new Error("Processing failed after cancellation");
+    });
+    // Like the fetcher, return a promise but allow callbacks before returning.
+    mockCreateRequest.mockImplementationOnce(async () => {
+      captureRequestCallbacks(0).onChunk(() => ({
+        segmentType: "init",
+        initTimescale: 90000,
+      }));
+    });
+
+    downloadQueue.setValue({
+      initSegment: { segment: makeSegment("init") as any, priority: 0 },
+      segmentQueue: [],
+    });
+    await Promise.resolve();
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(queue.getRequestedMediaSegment()).toBe(replacement);
+  });
+
+  it.each(["init", "media"] as const)(
+    "ignores a %s processing failure before its cancellation listener runs",
+    (type) => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(
+        makeContent(),
+        type === "init",
+        undefined,
+      );
+      const onError = vi.fn();
+      queue.addEventListener("error", onError);
+      const initial = { segment: makeSegment("initial") as any, priority: 0 };
+      downloadQueue.setValue({
+        initSegment: type === "init" ? initial : null,
+        segmentQueue: type === "media" ? [initial] : [],
+      });
+      const callbacks = captureRequestCallbacks(0);
+      const signal = mockCreateRequest.mock.calls[0][3] as CancellationSignal;
+      // Listeners run in reverse registration order: the signal is cancelled,
+      // but the queue's listener has not updated its completion flag yet.
+      signal.register(() => {
+        callbacks.onChunk(() => {
+          throw new Error("Processing failed during cancellation");
+        });
+      });
+
+      downloadQueue.setValue({ initSegment: null, segmentQueue: [] });
+
+      expect(signal.isCancelled()).toBe(true);
+      expect(onError).not.toHaveBeenCalled();
+      const replacement = { segment: makeSegment("replacement") as any, priority: 0 };
+      downloadQueue.setValue({
+        initSegment: type === "init" ? replacement : null,
+        segmentQueue: type === "media" ? [replacement] : [],
+      });
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+    },
+  );
 });
