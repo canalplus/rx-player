@@ -49,6 +49,7 @@ function runSegmentBaseWithoutSidxTests({ multithread = false } = {}) {
       expect(requestedSegments).toHaveLength(1);
       expect(requestedSegments[0].url).toBe(withoutSidxManifestInfos.mediaUrl);
       expect(requestedSegments[0].byteRanges).toBeUndefined();
+      expect(requestedSegments[0].isInit).toBe(false);
       await playToEnd();
     }, 30000);
 
