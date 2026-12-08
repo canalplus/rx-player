@@ -150,7 +150,7 @@ export default class HTMLTextDisplayer implements ITextDisplayer {
       timestampOffset,
     );
 
-    if (appendWindowStart !== 0 && appendWindowEnd !== Infinity) {
+    if (appendWindowStart !== 0 || appendWindowEnd !== Infinity) {
       // Removing before window start
       let i = 0;
       while (i < cues.length && cues[i].end <= appendWindowStart) {
