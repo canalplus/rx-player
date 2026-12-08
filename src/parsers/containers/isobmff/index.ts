@@ -36,7 +36,6 @@ export {
   getTrackFragmentDecodeTime,
   getDurationFromTrun,
   getSegmentsFromSidx,
-  patchPssh,
   updateBoxLength,
 } from "./utils.ts";
 export {

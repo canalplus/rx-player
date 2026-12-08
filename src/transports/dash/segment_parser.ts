@@ -205,6 +205,9 @@ export default function generateAudioVideoSegmentParser({
         // Only consider it an error if we're sure this is MP4 and a `sidx` is
         // announced. Otherwise, the data might not be MP4 or might just not
         // contain a `sidx` at all.
+        // TODO: What if webm and what if unknown? We should probably throw if
+        // we couldn't extract a `segmentList` from an indexRange-associated-segment
+        // in all cases
         if (containerType === "mp4" && indexRange !== undefined) {
           throw err;
         }
