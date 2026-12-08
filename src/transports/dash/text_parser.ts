@@ -131,7 +131,21 @@ function parseISOBMFFEmbeddedTextTrack(
       segmentList: segmentList ?? undefined,
     };
   }
-  const chunkInfos = getISOBMFFTimingInfos(chunkBytes, isChunked, segment, initTimescale);
+  let timescale = initTimescale;
+  if (timescale === undefined) {
+    // NOTE: This assumes self-initializing media is loaded as a whole;
+    // the extracted timescale is not retained across chunks.
+    try {
+      timescale = getMDHDTimescale(chunkBytes);
+    } catch (err) {
+      log.warn(
+        "dash",
+        "Could not read mdhd timescale from text segment",
+        err instanceof Error ? err : "",
+      );
+    }
+  }
+  const chunkInfos = getISOBMFFTimingInfos(chunkBytes, isChunked, segment, timescale);
   const chunkData = getISOBMFFEmbeddedTextTrackData(
     {
       segment: context.segment,
@@ -139,7 +153,7 @@ function parseISOBMFFEmbeddedTextTrack(
       language: context.language,
     },
     chunkBytes,
-    initTimescale,
+    timescale,
     chunkInfos,
     isChunked,
   );
