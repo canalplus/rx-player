@@ -21,6 +21,7 @@ import type {
 import log from "../../../log.ts";
 import type { MainSourceBufferInterface } from "../../../mse/main_media_source_interface.ts";
 import type { CancellationSignal } from "../../../utils/task_canceller.ts";
+import TaskCanceller from "../../../utils/task_canceller.ts";
 
 /**
  * @param {Object} segmentInfo
@@ -36,32 +37,43 @@ export default function loadAndPushSegment(
   cancelSignal: CancellationSignal,
 ): Promise<unknown> {
   const pushOperations: Array<Promise<unknown>> = [];
+  const requestCanceller = new TaskCanceller("VTL: Segment load");
+  const unlinkCanceller = requestCanceller.linkToSignal(cancelSignal);
+  let parseFailure: unknown;
   return segmentFetcher(
     segmentInfo,
     {
       onChunk(parseChunk) {
-        const parsed = parseChunk(undefined);
-        let data: BufferSource | null;
-        let timestampOffset: number;
-        const codec = segmentInfo.representation.getMimeTypeString();
-        if (parsed.segmentType === "init") {
-          data = parsed.initializationData;
-          timestampOffset = 0;
-        } else {
-          data = parsed.chunkData;
-          timestampOffset = parsed.chunkOffset;
+        if (requestCanceller.isUsed()) {
+          return;
         }
-        let pushOperation;
-        if (data === null) {
-          pushOperation = Promise.resolve(null);
-        } else {
-          pushOperation = sourceBufferInterface.appendBuffer(data, {
-            appendWindow: [segmentInfo.period.start, segmentInfo.period.end],
-            timestampOffset,
-            codec,
-          });
+        try {
+          const parsed = parseChunk(undefined);
+          let data: BufferSource | null;
+          let timestampOffset: number;
+          const codec = segmentInfo.representation.getMimeTypeString();
+          if (parsed.segmentType === "init") {
+            data = parsed.initializationData;
+            timestampOffset = 0;
+          } else {
+            data = parsed.chunkData;
+            timestampOffset = parsed.chunkOffset;
+          }
+          let pushOperation;
+          if (data === null) {
+            pushOperation = Promise.resolve(null);
+          } else {
+            pushOperation = sourceBufferInterface.appendBuffer(data, {
+              appendWindow: [segmentInfo.period.start, segmentInfo.period.end],
+              timestampOffset,
+              codec,
+            });
+          }
+          pushOperations.push(pushOperation);
+        } catch (error) {
+          parseFailure = error;
+          requestCanceller.cancel("VTL: Segment processing failure");
         }
-        pushOperations.push(pushOperation);
       },
       onAllChunksReceived() {
         return;
@@ -70,6 +82,18 @@ export default function loadAndPushSegment(
         log.warn("VideoThumbnailLoader", "Retrying segment request", error);
       },
     },
-    cancelSignal,
-  ).then(() => Promise.all(pushOperations));
+    requestCanceller.signal,
+  ).then(
+    () => {
+      unlinkCanceller();
+      if (parseFailure !== undefined) {
+        throw parseFailure;
+      }
+      return Promise.all(pushOperations);
+    },
+    (error: unknown) => {
+      unlinkCanceller();
+      throw parseFailure === undefined ? error : parseFailure;
+    },
+  );
 }

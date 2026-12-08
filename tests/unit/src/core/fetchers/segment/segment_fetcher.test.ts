@@ -41,6 +41,7 @@ const mockGetCurrent = vi.hoisted(() => vi.fn());
 const mockFormatError = vi.hoisted(() => vi.fn((err: unknown) => err));
 const mockLog = vi.hoisted(() => ({
   debug: vi.fn(),
+  warn: vi.fn(),
 }));
 const mockGetLoggableSegmentId = vi.hoisted(() => vi.fn(() => "seg-id"));
 const mockGetTimestamp = vi.hoisted(() => vi.fn(() => 1000));
@@ -536,6 +537,46 @@ describe("createSegmentFetcher", () => {
       );
       // 2 from onNewChunk + 1 from the final loaded data
       expect(onChunk).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not let an onChunk error reach the loader", async () => {
+      const args = makeDefaultSegmentFetcherArgs();
+      let loaderCallbackError: unknown;
+      args.pipeline.loadSegment.mockImplementation(
+        async (
+          _cdn: unknown,
+          _ctx: unknown,
+          _opts: unknown,
+          _sig: unknown,
+          callbacks: ISegmentLoaderCallbacks<ArrayBuffer>,
+        ) => {
+          try {
+            callbacks.onNewChunk(new Uint8Array([1, 2, 3]).buffer);
+          } catch (err) {
+            loaderCallbackError = err;
+          }
+          return makeLoadedResult();
+        },
+      );
+      const fetchSegment = createSegmentFetcher(args);
+      const chunkError = new Error("Cannot handle the chunk");
+      const onChunk = vi.fn(() => {
+        throw chunkError;
+      });
+
+      await fetchSegment(
+        makeContent(),
+        { onChunk, onAllChunksReceived: vi.fn(), onRetry: vi.fn() },
+        new TaskCanceller("test run").signal,
+      );
+
+      expect(loaderCallbackError).toBeUndefined();
+      expect(onChunk).toHaveBeenCalledTimes(2);
+      expect(mockLog.warn).toHaveBeenCalledWith(
+        "SF",
+        "Error in chunk handling",
+        chunkError,
+      );
     });
   });
 
