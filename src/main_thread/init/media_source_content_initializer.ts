@@ -1966,6 +1966,9 @@ export default class MediaSourceContentInitializer extends ContentInitializer {
               let url: string | null = null;
               this._currentMediaSourceCanceller.signal.register((err) => {
                 mediaSource.dispose(err.reason);
+                if (mediaSource.handle.type === "handle") {
+                  mediaElement.srcObject = null;
+                }
                 resetMediaElement(mediaElement, url);
               });
               if (this._currentContentInfo.mediaSourceInfo?.type === "main") {
