@@ -15,6 +15,7 @@
  */
 
 import { CustomLoaderError } from "../../errors/index.ts";
+import log from "../../log.ts";
 import type { IManifestLoader, ILoadedManifestFormat } from "../../public_types.ts";
 import getMonotonicTimeStamp from "../../utils/monotonic_timestamp.ts";
 import type {
@@ -147,7 +148,15 @@ export default function callCustomManifestLoader(
         }
         hasFinished = true;
         if (typeof abort === "function") {
-          abort();
+          try {
+            abort();
+          } catch (abortErr) {
+            log.warn(
+              "MF",
+              "Error in custom manifest loader abort",
+              abortErr instanceof Error ? abortErr : "Unknown Error",
+            );
+          }
         }
         rej(err);
       }
