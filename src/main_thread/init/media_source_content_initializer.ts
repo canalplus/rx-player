@@ -1946,19 +1946,28 @@ export default class MediaSourceContentInitializer extends ContentInitializer {
       log.info("Init", "Ignoring MediaSource attachment due to wrong `contentId`");
     } else {
       const { mediaSourceId } = msg;
-      try {
-        mediaSourceStatus.onUpdate(
-          (currStatus, stopListening) => {
-            if (this._currentContentInfo === null) {
-              stopListening();
-              return;
-            }
-            if (currStatus === MediaSourceInitializationStatus.AttachNow) {
-              stopListening();
+      mediaSourceStatus.onUpdate(
+        (currStatus, stopListening) => {
+          if (this._currentContentInfo === null) {
+            stopListening();
+            return;
+          }
+          if (currStatus === MediaSourceInitializationStatus.AttachNow) {
+            stopListening();
+            try {
+              if (this._currentMediaSourceCanceller.isUsed()) {
+                return;
+              }
               const mediaSource = new MainMediaSourceInterface(
                 mediaSourceId,
                 this._settings.MediaSourceClass,
               );
+              /** URL optionally linked to the media element. */
+              let url: string | null = null;
+              this._currentMediaSourceCanceller.signal.register((err) => {
+                mediaSource.dispose(err.reason);
+                resetMediaElement(mediaElement, url);
+              });
               if (this._currentContentInfo.mediaSourceInfo?.type === "main") {
                 this._currentContentInfo.mediaSourceInfo.mediaSource.dispose(
                   "Attaching new MediaSource",
@@ -1989,36 +1998,31 @@ export default class MediaSourceContentInitializer extends ContentInitializer {
                   value: "closed",
                 });
               });
-              let url: string | null = null;
               if (mediaSource.handle.type === "handle") {
                 mediaElement.srcObject = mediaSource.handle.value;
               } else {
                 url = URL.createObjectURL(mediaSource.handle.value);
                 mediaElement.src = url;
               }
-              this._currentMediaSourceCanceller.signal.register((err) => {
-                mediaSource.dispose(err.reason);
-                resetMediaElement(mediaElement, url);
-              });
               mediaSourceStatus.setValue(MediaSourceInitializationStatus.Attached);
               disableRemotePlaybackOnManagedMediaSource(
                 mediaElement,
                 this._currentMediaSourceCanceller.signal,
               );
+            } catch (_err) {
+              const error = new OtherError(
+                "NONE",
+                "Unknown error when creating the MediaSource",
+              );
+              this._onFatalError(error);
             }
-          },
-          {
-            emitCurrentValue: true,
-            clearSignal: this._currentMediaSourceCanceller.signal,
-          },
-        );
-      } catch (_err) {
-        const error = new OtherError(
-          "NONE",
-          "Unknown error when creating the MediaSource",
-        );
-        this._onFatalError(error);
-      }
+          }
+        },
+        {
+          emitCurrentValue: true,
+          clearSignal: this._currentMediaSourceCanceller.signal,
+        },
+      );
     }
   }
 }
