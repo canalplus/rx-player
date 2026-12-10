@@ -424,7 +424,15 @@ export default function generateSegmentLoader({
         }
         hasFinished = true;
         if (typeof abort === "function") {
-          abort();
+          try {
+            abort();
+          } catch (abortErr) {
+            log.warn(
+              "dash",
+              "Error in custom segment loader abort",
+              abortErr instanceof Error ? abortErr : "Unknown Error",
+            );
+          }
         }
         rej(err);
       }
