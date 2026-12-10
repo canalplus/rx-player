@@ -684,7 +684,15 @@ export interface ISegmentQueueEvent<T> {
    * segment once you received the corresponding event.
    */
   parsedMediaSegment: IParsedSegmentPayload<T>;
-  /** Notify that a media or initialization segment has been fully-loaded. */
+  /**
+   * Notify that a media or initialization segment has been fully-loaded.
+   *
+   * Note that this event only means that the segment has been communicated
+   * fully, not that its scheduling is done: under some rare priority-reordering
+   * situation, the same segment might be reloaded again from scratch by the
+   * `SegmentQueue` even if it already sent that event, in which case, the usual
+   * events (including this one) will also be sent again.
+   */
   fullyLoadedSegment: ISegment;
   /**
    * Notify that a media or initialization segment request is retried.

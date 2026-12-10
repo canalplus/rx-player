@@ -571,7 +571,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     return Promise.all([prom1, prom2, prom3]);
   });
 
-  it("should restart interrupted task if given the right priority", () => {
+  it("should restart interrupted task if given the right priority", async () => {
     const task1 = vi.fn(generateTaskFunction(1));
     const task2 = vi.fn(generateTaskFunction(2));
     const task3 = vi.fn(generateTaskFunction(3));
@@ -667,13 +667,14 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(was3Interrupted).toEqual(0);
         expect(was3Ended).toEqual(true);
       });
+    await Promise.resolve();
     expect(task1).toHaveBeenCalledTimes(2);
     expect(task2).toHaveBeenCalledTimes(1);
     expect(task3).toHaveBeenCalledTimes(0);
     return Promise.all([prom1, prom2, prom3]);
   });
 
-  it("should be able to update the priority of pending tasks", () => {
+  it("should be able to update the priority of pending tasks", async () => {
     const task1 = vi.fn(generateTaskFunction(1));
     const task2 = vi.fn(generateTaskFunction(2));
     const task3 = vi.fn(generateTaskFunction(3));
@@ -771,6 +772,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(was3Interrupted).toEqual(0);
         expect(was3Ended).toEqual(true);
       });
+    await Promise.resolve();
     expect(task1).toHaveBeenCalledTimes(2);
     expect(task2).toHaveBeenCalledTimes(1);
     expect(task3).toHaveBeenCalledTimes(0);
@@ -779,6 +781,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     expect(was3Interrupted).toEqual(0);
 
     prioritizer.updatePriority(task2, 25);
+    await Promise.resolve();
     expect(task1).toHaveBeenCalledTimes(2);
     expect(task2).toHaveBeenCalledTimes(1);
     expect(task3).toHaveBeenCalledTimes(0);
@@ -788,7 +791,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     return Promise.all([prom1, prom2, prom3]);
   });
 
-  it("should be able to interrupt a task after a priority update on a pending task", () => {
+  it("should be able to interrupt a task after a priority update on a pending task", async () => {
     const task1 = vi.fn(generateTaskFunction(1));
     const task2 = vi.fn(generateTaskFunction(2));
     const prioritizer = new TaskPrioritizer({
@@ -855,6 +858,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     expect(was2Interrupted).toEqual(0);
 
     prioritizer.updatePriority(task2, 5);
+    await Promise.resolve();
     expect(task1).toHaveBeenCalledTimes(1);
     expect(task2).toHaveBeenCalledTimes(1);
     expect(was1Interrupted).toEqual(1);
@@ -1002,32 +1006,133 @@ function createEventCallbacks(
   };
 }
 
+function createDeferredRun() {
+  let resolve!: (value: number) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<number>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
-  it("uses the first run's success and cancels its replacement", async () => {
+  it("keeps a running task when both priorities are raised in the same stack", async () => {
     const prioritizer = new TaskPrioritizer<number>({
       prioritySteps: { high: 5, low: 20 },
     });
     const { signal } = new TaskCanceller(undefined);
+    const events: string[] = [];
+    const running = createEventTask(1, events);
+    const waiting = createEventTask(2, events);
+    const first = prioritizer.create(
+      running,
+      25,
+      createEventCallbacks(1, events),
+      signal,
+    );
+    const second = prioritizer.create(
+      waiting,
+      30,
+      createEventCallbacks(2, events),
+      signal,
+    );
+    expect(events).toEqual(["1 started"]);
+
+    prioritizer.updatePriority(waiting, 1);
+    expect(events).toEqual(["1 started", "2 started"]);
+    prioritizer.updatePriority(running, 1);
+    await Promise.all([first, second]);
+    expect(events).toEqual(["1 started", "2 started", "1 beforeEnded", "2 beforeEnded"]);
+  });
+
+  it("keeps a running task when the urgent task is cancelled before the check", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const events: string[] = [];
+    const low = prioritizer.create(
+      createEventTask(1, events),
+      25,
+      createEventCallbacks(1, events),
+      new TaskCanceller(undefined).signal,
+    );
+    const canceller = new TaskCanceller(undefined);
+    const high = prioritizer.create(
+      createEventTask(2, events),
+      1,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    canceller.cancel(undefined);
+    await expect(high).rejects.toBeInstanceOf(CancellationError);
+    expect(await low).toBe(1);
+    expect(events).toEqual(["1 started", "2 started", "2 aborted", "1 beforeEnded"]);
+  });
+
+  it("ignores an old success whose handler runs after the replacement starts", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const { signal } = new TaskCanceller(undefined);
+    const oldRun = createDeferredRun();
+    const highRun = createDeferredRun();
     const low = vi
       .fn<ITaskFn<number>>()
-      .mockResolvedValueOnce(1)
+      .mockReturnValueOnce(oldRun.promise)
       .mockResolvedValueOnce(2);
     const beforeEnded = vi.fn();
-    const onInterrupted = vi.fn(() => prioritizer.updatePriority(low, 1));
-
+    const onInterrupted = vi.fn();
     const result = prioritizer.create(low, 25, { beforeEnded, onInterrupted }, signal);
-    await prioritizer.create(
-      () => Promise.resolve(0),
+    const high = prioritizer.create(
+      () => highRun.promise,
+      2,
+      { beforeEnded: noop, onInterrupted: noop },
+      signal,
+    );
+    await Promise.resolve();
+    expect(onInterrupted).toHaveBeenCalledTimes(1);
+
+    // Releasing high starts the replacement before the old success handler runs.
+    highRun.resolve(0);
+    oldRun.resolve(1);
+    expect(await high).toBe(0);
+    expect(await result).toBe(2);
+    expect(low).toHaveBeenCalledTimes(2);
+    expect(low.mock.calls[1][0].isCancelled()).toBe(false);
+    expect(beforeEnded).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts an interrupted run's success while it is still waiting to restart", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const { signal } = new TaskCanceller(undefined);
+    const oldRun = createDeferredRun();
+    const highRun = createDeferredRun();
+    const low = vi.fn(() => oldRun.promise);
+    const beforeEnded = vi.fn();
+    const result = prioritizer.create(
+      low,
+      25,
+      {
+        beforeEnded,
+        onInterrupted: () => oldRun.resolve(1),
+      },
+      signal,
+    );
+    const high = prioritizer.create(
+      () => highRun.promise,
       2,
       { beforeEnded: noop, onInterrupted: noop },
       signal,
     );
 
     expect(await result).toBe(1);
-    expect(low).toHaveBeenCalledTimes(2);
-    expect(low.mock.calls[1][0].isCancelled()).toBe(true);
+    highRun.resolve(0);
+    await high;
+    expect(low).toHaveBeenCalledTimes(1);
     expect(beforeEnded).toHaveBeenCalledTimes(1);
-    expect(onInterrupted).toHaveBeenCalledTimes(1);
   });
 
   it("lets the replacement finish when the old run fails", async () => {
@@ -1035,16 +1140,20 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       prioritySteps: { high: 5, low: 20 },
     });
     const { signal } = new TaskCanceller(undefined);
+    const oldRun = createDeferredRun();
     const low = vi
       .fn<ITaskFn<number>>()
-      .mockRejectedValueOnce(new Error("old run failed"))
+      .mockReturnValueOnce(oldRun.promise)
       .mockResolvedValueOnce(2);
     const beforeEnded = vi.fn();
-    const onInterrupted = () => prioritizer.updatePriority(low, 1);
+    const onInterrupted = () => {
+      prioritizer.updatePriority(low, 1);
+      oldRun.reject(new Error("old run failed"));
+    };
 
     const result = prioritizer.create(low, 25, { beforeEnded, onInterrupted }, signal);
     await prioritizer.create(
-      () => Promise.resolve(0),
+      generateTaskFunction(0),
       2,
       { beforeEnded: noop, onInterrupted: noop },
       signal,
@@ -1059,10 +1168,10 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       prioritySteps: { high: 5, low: 20 },
     });
     const { signal } = new TaskCanceller(undefined);
-    // The first run's failure is already on its way when the task is interrupted
+    const oldRun = createDeferredRun();
     const low = vi
       .fn<ITaskFn<number>>()
-      .mockRejectedValueOnce(new Error("network"))
+      .mockReturnValueOnce(oldRun.promise)
       .mockResolvedValueOnce(2);
     const onInterrupted = vi.fn();
 
@@ -1078,6 +1187,8 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       { beforeEnded: noop, onInterrupted: noop },
       signal,
     );
+    await Promise.resolve();
+    oldRun.reject(new Error("network"));
     expect(onInterrupted).toHaveBeenCalledTimes(1);
 
     expect(await high).toBe(0);
@@ -1124,6 +1235,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(3, events),
       canceller.signal,
     );
+    await Promise.resolve();
     expect(events).toEqual([
       "1 started",
       "2 started",
@@ -1183,15 +1295,16 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(3, events),
       canceller.signal,
     );
+    await Promise.resolve();
     expect(events).toEqual([
       "1 started",
       "2 started",
       "3 started",
       "1 aborted",
       "4 started",
+      "1 onInterrupted",
       "2 aborted",
       "2 onInterrupted",
-      "1 onInterrupted",
     ]);
 
     expect(await Promise.all([prom1, prom2, prom3, prom4])).toEqual([1, 2, 3, 4]);
@@ -1274,9 +1387,8 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(1, events),
       canceller.signal,
     );
-    // The first run of `task1` only registers to its `CancellationSignal` once
-    // `task2` was created: it is aborted at that point.
-    expect(events).toEqual(["1 started", "2 started", "1 onInterrupted", "1 aborted"]);
+    await Promise.resolve();
+    expect(events).toEqual(["1 started", "2 started", "1 aborted", "1 onInterrupted"]);
 
     expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
     expect(events.slice(4)).toEqual(["2 beforeEnded", "1 started", "1 beforeEnded"]);
@@ -1315,6 +1427,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(2, events),
       canceller.signal,
     );
+    await Promise.resolve();
     expect(events).toEqual(["1 started", "2 started", "1 aborted", "1 onInterrupted"]);
 
     expect(await Promise.all([prom1, prom2, prom3])).toEqual([1, 2, 3]);
@@ -1355,6 +1468,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(2, events),
       canceller.signal,
     );
+    await Promise.resolve();
     expect(events).toEqual([
       "1 started",
       "2 started",
@@ -1391,6 +1505,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(2, events),
       canceller.signal,
     );
+    await Promise.resolve();
     expect(events).toEqual(["1 started", "2 started", "1 aborted", "1 onInterrupted"]);
 
     expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
@@ -1427,6 +1542,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(3, events),
       canceller.signal,
     );
+    await Promise.resolve();
     expect(events).toEqual([
       "1 started",
       "2 started",
@@ -1470,6 +1586,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(2, events),
       canceller.signal,
     );
+    await Promise.resolve();
     expect(events).toEqual([
       "1 started",
       "2 started",
@@ -1480,13 +1597,14 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
 
     // The second run must be interrupted too
     prioritizer.updatePriority(task1, 25);
+    await Promise.resolve();
     expect(events.slice(5)).toEqual(["1 aborted", "1 onInterrupted"]);
 
     expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
     expect(events.slice(7)).toEqual(["2 beforeEnded", "1 started", "1 beforeEnded"]);
   });
 
-  it("should restart a task interrupted then restarted from its synchronous start", async () => {
+  it("keeps the original run when its priority is raised during synchronous start", async () => {
     const events: string[] = [];
     const prioritizer = new TaskPrioritizer<number>({
       prioritySteps: { high: 5, low: 20 },
@@ -1513,18 +1631,11 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(1, events),
       canceller.signal,
     );
-    // Note: the second run starts before the first one registers to its
-    // `CancellationSignal`, at which point it is aborted.
-    expect(events).toEqual([
-      "1 started",
-      "2 started",
-      "1 onInterrupted",
-      "1 started",
-      "1 aborted",
-    ]);
-
+    expect(events).toEqual(["1 started", "2 started"]);
+    await Promise.resolve();
+    expect(events).toEqual(["1 started", "2 started"]);
     expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
-    expect(events.slice(5)).toEqual(["2 beforeEnded", "1 beforeEnded"]);
+    expect(events.slice(2)).toEqual(["2 beforeEnded", "1 beforeEnded"]);
   });
 
   it("should call `onInterrupted` once per interruption when interrupted again from it", async () => {
@@ -1556,6 +1667,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(2, events),
       canceller.signal,
     );
+    await Promise.resolve();
     expect(events).toEqual([
       "1 started",
       "2 started",
@@ -1596,6 +1708,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(2, events),
       canceller.signal,
     );
+    await Promise.resolve();
     expect(events).toEqual(["1 started", "2 started", "1 aborted", "1 onInterrupted"]);
 
     expect(await prom1).toBeInstanceOf(CancellationError);
@@ -1629,6 +1742,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(2, events),
       canceller.signal,
     );
+    await Promise.resolve();
     expect(events).toEqual(["1 started", "2 started", "1 aborted"]);
 
     expect(await prom1).toBeInstanceOf(CancellationError);
@@ -1662,13 +1776,14 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
         canceller2.signal,
       )
       .catch((err: unknown) => err);
+    await Promise.resolve();
     expect(events).toEqual([
       "1 started",
       "2 started",
       "1 aborted",
       "1 onInterrupted",
-      "2 aborted",
       "1 started",
+      "2 aborted",
     ]);
 
     expect(await prom2).toBeInstanceOf(CancellationError);
@@ -1701,6 +1816,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     expect(events).toEqual(["1 started"]);
 
     prioritizer.updatePriority(promotedTask, 1);
+    await Promise.resolve();
     expect(events).toEqual([
       "1 started",
       "2 started",
@@ -1738,6 +1854,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       createEventCallbacks(2, events),
       canceller.signal,
     );
+    await Promise.resolve();
     expect(events).toEqual(["1 started", "2 started", "1 aborted", "1 onInterrupted"]);
 
     expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
