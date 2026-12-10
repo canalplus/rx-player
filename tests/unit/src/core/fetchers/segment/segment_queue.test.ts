@@ -63,7 +63,7 @@ function captureRequestCallbacks(callIndex = 0) {
   const [, , callbacks] = mockCreateRequest.mock.calls[callIndex];
   return callbacks as {
     onRetry: (err: any) => void;
-    beforeInterrupted: () => void;
+    onInterrupted: () => void;
     onChunk: (parse: (ts: number | undefined) => any) => void;
     onAllChunksReceived: () => void;
     beforeEnded: () => void;

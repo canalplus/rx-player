@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import log from "../../log.ts";
 import { extractCompleteChunks } from "../../parsers/containers/isobmff/index.ts";
 import { concat } from "../../utils/byte_parsing.ts";
 import type { IFetchedDataObject } from "../../utils/request/fetch.ts";
@@ -58,6 +59,9 @@ export default async function loadChunkedSegmentData(
    * @param {Object} info
    */
   function onData(info: IFetchedDataObject): void {
+    if (cancelSignal.isCancelled()) {
+      return;
+    }
     const chunk = new Uint8Array(info.chunk);
     const concatenated = partialChunk !== null ? concat(partialChunk, chunk) : chunk;
     const res = extractCompleteChunks(concatenated);
@@ -65,19 +69,35 @@ export default async function loadChunkedSegmentData(
     partialChunk = res[1];
     if (completeChunks !== null) {
       completeChunks.forEach((completedChunk) => {
-        callbacks.onNewChunk(completedChunk);
+        if (cancelSignal.isCancelled()) {
+          return;
+        }
+        try {
+          callbacks.onNewChunk(completedChunk);
+        } catch (err) {
+          log.warn(
+            "dash",
+            "Error in segment chunk handling",
+            err instanceof Error ? err : "Unknown Error",
+          );
+        }
       });
       if (cancelSignal.isCancelled()) {
         return;
       }
     }
-    callbacks.onProgress({
-      duration: info.duration,
-      size: info.size,
-      totalSize: info.totalSize,
-    });
-    if (cancelSignal.isCancelled()) {
-      return;
+    try {
+      callbacks.onProgress({
+        duration: info.duration,
+        size: info.size,
+        totalSize: info.totalSize,
+      });
+    } catch (err) {
+      log.warn(
+        "dash",
+        "Error in segment progress handling",
+        err instanceof Error ? err : "Unknown Error",
+      );
     }
   }
 

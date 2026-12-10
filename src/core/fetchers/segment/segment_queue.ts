@@ -235,6 +235,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               prevPriority: currentSegmentRequest.priority,
               newPriority: nextItem.priority,
             });
+            currentSegmentRequest.priority = nextItem.priority;
             this._segmentFetcher.updatePriority(
               currentSegmentRequest.request,
               nextItem.priority,
@@ -252,6 +253,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         const initSegmentRequest = currentContentInfo.initSegmentRequest;
         if (next.initSegment !== null && initSegmentRequest !== null) {
           if (next.initSegment.priority !== initSegmentRequest.priority) {
+            initSegmentRequest.priority = next.initSegment.priority;
             this._segmentFetcher.updatePriority(
               initSegmentRequest.request,
               next.initSegment.priority,
@@ -339,11 +341,8 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         content,
       );
 
-      /**
-       * If `true` , the current task has either errored, finished, or was
-       * cancelled.
-       */
-      let isComplete = false;
+      /** If `true`, no work remains for this segment, including parsing. */
+      let isTaskComplete = false;
 
       /**
        * If true, we're currently waiting for the initialization segment to be
@@ -358,15 +357,15 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         if (contentInfo.mediaSegmentAwaitingInitMetadata === segment.id) {
           contentInfo.mediaSegmentAwaitingInitMetadata = null;
         }
-        isComplete = true;
+        isTaskComplete = true;
         isWaitingOnInitSegment = false;
       });
 
       const stopQueueAndEmitError = (error: unknown, failureReason: string): void => {
-        if (isComplete || canceller.isUsed()) {
+        if (isTaskComplete || canceller.isUsed()) {
           return;
         }
-        isComplete = true;
+        isTaskComplete = true;
         this.stop(failureReason);
         // A completed load may still have callbacks waiting for init metadata.
         canceller.cancel(failureReason);
@@ -383,13 +382,13 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       const continueToNextSegment = (): void => {
         const lastQueue = downloadQueue.getValue().segmentQueue;
         if (lastQueue.length === 0) {
-          isComplete = true;
+          isTaskComplete = true;
           this.trigger("emptyQueue", null);
           return;
         } else if (lastQueue[0].segment.id === segment.id) {
           lastQueue.shift();
         }
-        isComplete = true;
+        isTaskComplete = true;
         recursivelyRequestSegments();
       };
 
@@ -410,7 +409,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
            * Callback called when the request has to be interrupted and
            * restarted later.
            */
-          beforeInterrupted() {
+          onInterrupted() {
             log.info("SF", "segment request interrupted temporarly.", {
               segmentId: segment.id,
               segmentTime: segment.time,
@@ -428,13 +427,17 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           ): void => {
             const initTimescale = initSegmentInfoRef.getValue();
             if (initTimescale !== undefined) {
-              if (isComplete) {
+              // we loaded the corresponding init segment
+
+              // XXX TODO: Shouldn't we just exit early with `isTaskComplete` in any case?
+              if (isTaskComplete) {
                 return;
               }
               try {
                 const parsed = parse(initTimescale ?? undefined);
                 emitChunk(parsed);
               } catch (error) {
+                // XXX TODO: This condition is complex... Is it needed here?
                 if (
                   this._currentContentInfo !== contentInfo ||
                   (isWaitingOnInitSegment &&
@@ -445,22 +448,24 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                   stopQueueAndEmitError(error, "SegmentQueue media processing failure");
                 }
               }
-            } else if (!isComplete) {
+            } else if (!isTaskComplete) {
               isWaitingOnInitSegment = true;
 
               // We could also technically call `waitUntilDefined` in both cases,
               // but I found it globally clearer to segregate the two cases,
               // especially to always have a meaningful `isWaitingOnInitSegment`
               // boolean which is a very important variable.
+              // XXX TODO: Still makes sense to "segregate"?
               initSegmentInfoRef.waitUntilDefined(
                 (actualTimescale) => {
-                  if (isComplete) {
+                  if (isTaskComplete) {
                     return;
                   }
                   try {
                     const parsed = parse(actualTimescale ?? undefined);
                     emitChunk(parsed);
                   } catch (error) {
+                    // XXX TODO: This condition is complex... Is it needed here?
                     if (
                       this._currentContentInfo !== contentInfo ||
                       (isWaitingOnInitSegment &&
@@ -483,7 +488,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 
           /** Callback called after all chunks have been sent. */
           onAllChunksReceived: (): void => {
-            if (isComplete) {
+            if (isTaskComplete) {
               return;
             }
             if (!isWaitingOnInitSegment) {
@@ -506,7 +511,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
            * requests are scheduled. It is used to schedule the next segment.
            */
           beforeEnded: (): void => {
-            if (isComplete) {
+            if (isTaskComplete) {
               return;
             }
             unlinkCanceller();
@@ -529,7 +534,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         stopQueueAndEmitError(error, "request err");
       });
 
-      if (!isComplete) {
+      if (!isTaskComplete) {
         contentInfo.mediaSegmentRequest = { segment, priority, request, canceller };
       }
     };
@@ -592,7 +597,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         onRetry: (err: IPlayerError): void => {
           this.trigger("requestRetry", { segment, error: err });
         },
-        beforeInterrupted: () => {
+        onInterrupted: () => {
           log.info("SF", "init segment request interrupted temporarly.", {
             segmentId: segment.id,
           });
@@ -782,10 +787,7 @@ interface ISegmentQueueContentInfo {
    * are only removed from it once their request has succeeded.
    */
   downloadQueue: SharedReference<ISegmentQueueItem>;
-  /**
-   * Allows to stop listening to queue updates and stop performing requests.
-   * Set to `null` if the SegmentQueue is not started right now.
-   */
+  /** Allows to stop listening to queue updates and stop performing requests. */
   currentCanceller: TaskCanceller;
   /**
    * Pending request for the initialization segment.
@@ -805,10 +807,8 @@ interface ISegmentQueueContentInfo {
   initSegmentInfoRef: SharedReference<number | undefined | null>;
 
   /**
-   * Some media segment might have been loaded and are only awaiting for the
-   * initialization segment to be parsed before being parsed themselves.
-   * This string will contain the `id` property of that segment if one exist or
-   * `null` if no segment is awaiting an init segment.
+   * ID of a downloaded media segment waiting for init metadata, or `null` if
+   * none is recorded. A request for another segment may already be pending.
    */
   mediaSegmentAwaitingInitMetadata: string | null;
 }

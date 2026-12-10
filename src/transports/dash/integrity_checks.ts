@@ -1,4 +1,5 @@
 import { OtherError } from "../../errors/index.ts";
+import log from "../../log.ts";
 import type { ILoadedManifestFormat } from "../../public_types.ts";
 import globalScope from "../../utils/global_scope.ts";
 import isNullOrUndefined from "../../utils/is_null_or_undefined.ts";
@@ -25,10 +26,26 @@ export function addSegmentIntegrityChecks<T>(
 
       segmentLoader(url, context, loaderOptions, requestCanceller.signal, {
         ...callbacks,
+        onProgress(info) {
+          if (requestCanceller.isUsed()) {
+            return;
+          }
+          try {
+            callbacks.onProgress(info);
+          } catch (err) {
+            log.warn(
+              "dash",
+              "Error in segment progress handling",
+              err instanceof Error ? err : "Unknown Error",
+            );
+          }
+        },
         onNewChunk(data) {
+          if (requestCanceller.isUsed()) {
+            return;
+          }
           try {
             throwOnIntegrityError(data);
-            callbacks.onNewChunk(data);
           } catch (err) {
             // Do not reject with a `CancellationError` after cancelling the request
             cleanUpCancellers();
@@ -38,6 +55,16 @@ export function addSegmentIntegrityChecks<T>(
 
             // Reject with thrown error
             reject(err);
+            return;
+          }
+          try {
+            callbacks.onNewChunk(data);
+          } catch (err) {
+            log.warn(
+              "dash",
+              "Error in segment chunk handling",
+              err instanceof Error ? err : "Unknown Error",
+            );
           }
         },
       }).then(

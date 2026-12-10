@@ -312,7 +312,21 @@ export class CancellationSignal {
   public register(fn: ICancellationListener): () => void {
     if (this._isCancelled) {
       assert(this.cancellationError !== null);
-      fn(this.cancellationError);
+      try {
+        fn(this.cancellationError);
+      } catch (err) {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+        if ((__ENVIRONMENT__.CURRENT_ENV as number) === (__ENVIRONMENT__.DEV as number)) {
+          throw err instanceof Error
+            ? err
+            : new Error("CancellationSignal: listener error");
+        }
+        log.error(
+          "utils",
+          "Error while calling clean up listener",
+          err instanceof Error ? err : "Unknown Error",
+        );
+      }
       return noop;
     }
     this._listeners.push(fn);
