@@ -381,15 +381,20 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       };
 
       const continueToNextSegment = (): void => {
-        const lastQueue = downloadQueue.getValue().segmentQueue;
-        if (lastQueue.length === 0) {
-          isComplete = true;
-          this.trigger("emptyQueue", null);
-          return;
-        } else if (lastQueue[0].segment.id === segment.id) {
-          lastQueue.shift();
+        const wantedSegments = downloadQueue.getValue().segmentQueue;
+        if (wantedSegments.length > 0 && wantedSegments[0].segment.id === segment.id) {
+          wantedSegments.shift();
         }
         isComplete = true;
+        this.trigger("segmentRequestEnded", segment);
+        // A listener may have stopped this queue or started the next request.
+        if (currentCanceller.isUsed() || contentInfo.mediaSegmentRequest !== null) {
+          return;
+        }
+        if (downloadQueue.getValue().segmentQueue.length === 0) {
+          this.trigger("emptyQueue", null);
+          return;
+        }
         recursivelyRequestSegments();
       };
 
@@ -601,6 +606,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           unlinkCanceller();
           contentInfo.initSegmentRequest = null;
           isComplete = true;
+          this.trigger("segmentRequestEnded", segment);
         },
         onChunk: (parse): void => {
           if (isComplete) {
@@ -682,6 +688,16 @@ export interface ISegmentQueueEvent<T> {
   /** Notify that a media or initialization segment has been fully-loaded. */
   fullyLoadedSegment: ISegment;
   /**
+   * Notify that the request for a segment ended with success and that the
+   * `SegmentQueue` does not consider it as pending anymore.
+   *
+   * Unlike `fullyLoadedSegment`, the request is completely done at that
+   * point: the `SegmentQueue` won't load that segment again unless asked to.
+   *
+   * Always sent after the `fullyLoadedSegment` event for the same segment.
+   */
+  segmentRequestEnded: ISegment;
+  /**
    * Notify that a media or initialization segment request is retried.
    * This happened most likely because of an HTTP error.
    */
@@ -722,9 +738,6 @@ export interface ISegmentQueueItem {
   /**
    * A potential initialization segment that needs to be loaded and parsed.
    * It will generally be requested in parralel of the first media segments.
-   *
-   * Can be set to `null` if you don't need to load the initialization segment
-   * for now.
    *
    * If the `SegmentQueue`'s `hasInitSegment` constructor option has been
    * set to `true`, no media segment will be parsed before the initialization
