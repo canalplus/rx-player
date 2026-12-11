@@ -59,10 +59,15 @@ function makeCdn(id: string): any {
 
 beforeEach(() => {
   mockConfigGetCurrent.mockReturnValue({ MAX_RETRY_AFTER_DELAY: 60_000 });
-  mockGetTimestamp.mockReturnValue(0);
+  let currentTime = 0;
+  mockGetTimestamp.mockImplementation(() => currentTime);
   mockGetFuzzedDelay.mockImplementation((delay: number) => delay);
-  // By default cancellableSleep resolves immediately
-  mockCancellableSleep.mockResolvedValue(undefined);
+  // By default cancellableSleep resolves immediately, as if the whole delay
+  // had elapsed.
+  mockCancellableSleep.mockImplementation((delay: number) => {
+    currentTime += delay;
+    return Promise.resolve();
+  });
 });
 
 afterEach(() => {
@@ -491,6 +496,58 @@ describe("scheduleRequestWithCdns backoff", () => {
     expect(performRequest).toHaveBeenCalledTimes(3);
     expect(getCdnPreference).not.toHaveBeenCalled();
     expect(requestCanceller.signal.isCancelled()).toBe(false);
+  });
+
+  it("does not request another CDN when priorities change during a retry after a backoff", async () => {
+    mockConfigGetCurrent.mockReturnValue({
+      MAX_RETRY_AFTER_DELAY: 60_000,
+      DEFAULT_CDN_DOWNGRADE_TIME: 10,
+    });
+    const error = new RequestError("url", 500, NetworkErrorTypes.ERROR_HTTP_CODE);
+    let resolveRequest!: (value: string) => void;
+    const pendingRequest = new Promise<string>((resolve) => {
+      resolveRequest = resolve;
+    });
+    const performRequest = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockRejectedValueOnce(error)
+      .mockReturnValueOnce(pendingRequest)
+      .mockResolvedValue("other");
+    const onSuccess = vi.fn();
+    const onFailure = vi.fn();
+    const result = scheduleRequestWithCdns(
+      [cdn1, cdn2],
+      prioritizer,
+      performRequest,
+      defaultOptions,
+      requestCanceller.signal,
+    ).then(onSuccess, onFailure);
+
+    await vi.advanceTimersByTimeAsync(20);
+    expect(performRequest).toHaveBeenCalledTimes(2);
+    mockConfigGetCurrent.mockReturnValue({
+      MAX_RETRY_AFTER_DELAY: 60_000,
+      DEFAULT_CDN_DOWNGRADE_TIME: 60_000,
+    });
+    await vi.advanceTimersByTimeAsync(80);
+    expect(performRequest).toHaveBeenCalledTimes(3);
+    expect(performRequest).toHaveBeenNthCalledWith(3, cdn1, requestCanceller.signal);
+
+    // cdn2 is now preferred and can be requested.
+    prioritizer.downgradeCdn(cdn1);
+    expect(prioritizer.getCdnPreferenceForResource([cdn1, cdn2])).toEqual([cdn2, cdn1]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(performRequest).toHaveBeenCalledTimes(3);
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onFailure).not.toHaveBeenCalled();
+
+    resolveRequest("ok");
+    await result;
+    expect(onSuccess).toHaveBeenCalledExactlyOnceWith("ok");
+    expect(onFailure).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(performRequest).toHaveBeenCalledTimes(3);
   });
 
   it("stops listening to CDN priorities when the last retry fails", async () => {
