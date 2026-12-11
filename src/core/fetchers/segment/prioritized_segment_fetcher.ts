@@ -62,6 +62,12 @@ export default function applyPrioritizerToSegmentFetcher<TSegmentDataType>(
       cancelSignal: CancellationSignal,
     ): Promise<void> {
       const givenTask = (innerCancelSignal: CancellationSignal) => {
+        // TODO: If priority changes interrupt and restart this task after
+        // onAllChunksReceived but before the scheduler sees the result,
+        // the same segment can be downloaded again.
+        // We could avoid the second download in that particular case as we've
+        // only probably cheap synchronous things to do.
+        // This is an harder-to-maintain optimization though.
         return fetcher(content, callbacks, innerCancelSignal);
       };
       const ret = prioritizer.create(givenTask, priority, callbacks, cancelSignal);
