@@ -620,6 +620,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         },
         beforeEnded: () => {
           unlinkCanceller();
+          // XXX TODO Only reset it if it is still this request
           contentInfo.initSegmentRequest = null;
           isComplete = true;
           this.trigger("segmentRequestEnded", segment);
@@ -654,6 +655,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     });
 
     canceller.signal.register(() => {
+      // XXX TODO Only reset it if it is still this request
       contentInfo.initSegmentRequest = null;
       if (isComplete) {
         return;

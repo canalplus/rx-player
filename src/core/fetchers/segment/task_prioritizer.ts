@@ -95,6 +95,8 @@ export default class TaskPrioritizer<T> {
             return;
           }
           newTask.hasEnded = true;
+          // TODO The task is still counted as pending while `beforeEnded` runs,
+          // so tasks created from it may wait when they should start right away.
           try {
             callbacks.beforeEnded();
           } catch (err) {
