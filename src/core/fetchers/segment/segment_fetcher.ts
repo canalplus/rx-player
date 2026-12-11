@@ -207,6 +207,9 @@ export default function createSegmentFetcher<TLoadedFormat, TSegmentDataType>({
     if (cached !== null) {
       log.debug("SF", "Found wanted segment in cache", segmentIdString);
       onNewChunkAvailable(cached, false);
+      // TODO If `onChunk` cancelled the request, should we still call
+      // `onAllChunksReceived`? Same question for the network path below.
+      fetcherCallbacks.onAllChunksReceived();
       return Promise.resolve();
     }
 
