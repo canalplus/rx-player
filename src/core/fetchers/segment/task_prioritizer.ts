@@ -1,8 +1,10 @@
 import log from "../../../log.ts";
+import arrayFind from "../../../utils/array_find.ts";
 import arrayFindIndex from "../../../utils/array_find_index.ts";
 import createCancellablePromise from "../../../utils/create_cancellable_promise.ts";
+import queueMicrotask from "../../../utils/queue_microtask.ts";
 import type { CancellationSignal } from "../../../utils/task_canceller.ts";
-import TaskCanceller, { CancellationError } from "../../../utils/task_canceller.ts";
+import TaskCanceller from "../../../utils/task_canceller.ts";
 
 /**
  * Utilitary class which allows to perform multiple tasks at once each with an
@@ -23,6 +25,8 @@ export default class TaskPrioritizer<T> {
   private _waitingQueue: Array<IPrioritizerTask<T>>;
   /** Tasks currently pending.  */
   private _pendingTasks: Array<IPrioritizerTask<T>>;
+  /** Allows to group interruption scheduling together. */
+  private _hasInterruptionScheduled: boolean;
   /** @see IPrioritizerPrioritySteps */
   private _prioritySteps: IPrioritizerPrioritySteps;
 
@@ -31,6 +35,7 @@ export default class TaskPrioritizer<T> {
    */
   constructor({ prioritySteps }: IPrioritizerOptions) {
     this._minPendingPriority = null;
+    this._hasInterruptionScheduled = false;
     this._waitingQueue = [];
     this._pendingTasks = [];
     this._prioritySteps = prioritySteps;
@@ -78,29 +83,49 @@ export default class TaskPrioritizer<T> {
         if (newTask.hasEnded) {
           return;
         }
-        const finishTask = () => {
+
+        /** Canceller associated with this task's run. */
+        const interrupter = new TaskCanceller(undefined);
+        const unlinkInterrupter = interrupter.linkToSignal(cancelSignal);
+
+        const onRunSuccess = (value: T) => {
+          if (newTask.hasEnded || newTask.interrupter !== interrupter) {
+            // (If new interrupter, the task has been superseded)
+            unlinkInterrupter();
+            return;
+          }
+          newTask.hasEnded = true;
+          // TODO The task is still counted as pending while `beforeEnded` runs,
+          // so tasks created from it may wait when they should start right away.
+          try {
+            callbacks.beforeEnded();
+          } catch (err) {
+            log.warn(
+              "SF",
+              "beforeEnded callback failed",
+              err instanceof Error ? err : "Unknown Error",
+            );
+          }
           unlinkInterrupter();
           this._endTask(newTask);
-        };
-
-        const onResolve = (value: T) => {
-          callbacks.beforeEnded();
-          finishTask();
           resolve(value);
         };
 
-        const onReject = (err: unknown) => {
-          finishTask();
+        const onRunFailure = (err: unknown) => {
+          unlinkInterrupter();
+          if (newTask.hasEnded || cancelSignal.isCancelled()) {
+            return;
+          }
+          if (newTask.interrupter !== interrupter || interrupter.isUsed()) {
+            return;
+          }
+          this._endTask(newTask);
           reject(err);
         };
-
-        const interrupter = new TaskCanceller(undefined);
-        const unlinkInterrupter = interrupter.linkToSignal(cancelSignal);
         newTask.interrupter = interrupter;
         interrupter.signal.register(() => {
-          newTask.interrupter = null;
-          if (!cancelSignal.isCancelled()) {
-            callbacks.beforeInterrupted();
+          if (!newTask.hasEnded && !cancelSignal.isCancelled()) {
+            callbacks.onInterrupted();
           }
         });
 
@@ -110,19 +135,11 @@ export default class TaskPrioritizer<T> {
             : Math.min(this._minPendingPriority, newTask.priority);
         this._pendingTasks.push(newTask);
 
-        newTask
-          .taskFn(interrupter.signal)
-          .then(onResolve)
-          .catch((err) => {
-            if (
-              !cancelSignal.isCancelled() &&
-              interrupter.isUsed() &&
-              err instanceof CancellationError
-            ) {
-              return;
-            }
-            onReject(err);
-          });
+        try {
+          newTask.taskFn(interrupter.signal).then(onRunSuccess, onRunFailure);
+        } catch (err) {
+          onRunFailure(err);
+        }
       };
 
       newTask = {
@@ -138,16 +155,7 @@ export default class TaskPrioritizer<T> {
       } else {
         // We can start the task right away
         newTask.trigger();
-        if (this._isRunningHighPriorityTasks()) {
-          // Note: we want to begin interrupting low-priority tasks just
-          // after starting the current one because the interrupting
-          // logic can call external code.
-          // This would mean re-entrancy, itself meaning that some weird
-          // half-state could be reached unless we're very careful.
-          // To be sure no harm is done, we put that code at the last
-          // possible position.
-          this._interruptCancellableTasks();
-        }
+        this._scheduleInterruptionCheck();
       }
 
       return () => this._endTask(newTask);
@@ -203,26 +211,7 @@ export default class TaskPrioritizer<T> {
       }
 
       this._findAndRunWaitingQueueTask(waitingQueueIndex);
-
-      if (this._isRunningHighPriorityTasks()) {
-        // Re-check to cancel every "cancellable" pending task
-        //
-        // Note: We start the task before interrupting cancellable tasks on
-        // purpose.
-        // Because both `_findAndRunWaitingQueueTask` and
-        // `_interruptCancellableTasks` can emit events and thus call external
-        // code, we could retrieve ourselves in a very weird state at this point
-        //
-        // By starting the task first, we ensure that this is manageable:
-        // `_getMinPendingPriority()` has already been updated to the right value at
-        // the time we reached external code, the priority of the current
-        // Task has just been updated, and `_interruptCancellableTasks`
-        // will ensure that we're basing ourselves on the last `priority` value
-        // each time.
-        // Doing it in the reverse order is an order of magnitude more difficult
-        // to write and to reason about.
-        this._interruptCancellableTasks();
-      }
+      this._scheduleInterruptionCheck();
       return;
     }
     const pendingTasksIndex = _findTaskIndex(promise, this._pendingTasks);
@@ -251,11 +240,7 @@ export default class TaskPrioritizer<T> {
       this._loopThroughWaitingQueue();
     }
 
-    if (this._isRunningHighPriorityTasks()) {
-      // Always interrupt cancellable tasks after all other side-effects, to
-      // avoid re-entrancy issues
-      this._interruptCancellableTasks();
-    }
+    this._scheduleInterruptionCheck();
   }
 
   /**
@@ -292,21 +277,34 @@ export default class TaskPrioritizer<T> {
   }
 
   /**
-   * Interrupt and move back to the waiting queue all pending tasks that are
-   * low priority (having a higher priority number than
-   * `this._prioritySteps.low`).
+   * Starting an urgent task can happen immediately. Interrupting another run
+   * sends a cancellation signal that we cannot take back, even if the very
+   * next call raises that task's priority.
+   *
+   * Defer that decision by one microtask. By then the low-priority task may
+   * have been promoted, or the urgent task may have ended. One pending check
+   * is enough because it reads the running tasks and their priorities when
+   * it executes.
    */
-  private _interruptCancellableTasks(): void {
-    for (const pendingObj of this._pendingTasks) {
-      if (pendingObj.priority >= this._prioritySteps.low) {
-        this._interruptPendingTask(pendingObj);
-
-        // The previous call could have a lot of potential side-effects.
-        // It is safer to re-start the function to not miss any pending
-        // task that needs to be cancelled.
-        return this._interruptCancellableTasks();
-      }
+  private _scheduleInterruptionCheck(): void {
+    if (this._hasInterruptionScheduled || !this._isRunningHighPriorityTasks()) {
+      return;
     }
+    this._hasInterruptionScheduled = true;
+    queueMicrotask(() => {
+      this._hasInterruptionScheduled = false;
+      // Interrupting one task can change priorities or cancel the last urgent task.
+      while (this._isRunningHighPriorityTasks()) {
+        const task = arrayFind(
+          this._pendingTasks,
+          (pending) => !pending.hasEnded && pending.priority >= this._prioritySteps.low,
+        );
+        if (task === undefined) {
+          return;
+        }
+        this._interruptPendingTask(task);
+      }
+    });
   }
 
   /**
@@ -406,12 +404,19 @@ interface IPrioritizerTask<T> {
   trigger: () => void;
   /** Priority of the task. Lower that number is, higher is the priority. */
   priority: number;
-  /** `true` if the underlying wrapped promise is either errored or completed. */
+  /**
+   * `true` if the underlying wrapped promise is either errored or completed.
+   *
+   * Set as soon as the task succeeds, before `beforeEnded` is called.
+   */
   hasEnded: boolean;
   /**
    * Allows to temporarily cancel the task, for example due to changing
    * priorities.
    * It will then be possible to restart the task by calling `trigger` again.
+   *
+   * This is the `TaskCanceller` of the last started run of the task, which may
+   * already be cancelled. `null` if the task was never started.
    */
   interrupter: TaskCanceller | null;
 }
@@ -423,27 +428,13 @@ export interface IPrioritizerOptions {
 }
 
 /**
- * Define both the `low` and `high` priority steps:
- *
- *   - Any task with a priority number that is lower or equal to the
- *     `high` value will be a task with high priority.
- *
- *     When tasks with high priorities are scheduled, they immediately
- *     abort pending tasks with low priorities (which will have then to
- *     wait until all higher-priority task have ended before re-starting).
- *
- *   - Any task with a priority number that is higher or equal to the
- *     `low` value will be a task with low priority.
- *
- *     Pending tasks with low priorities have the added particularity*
- *     of being aborted as soon as a high priority task is scheduled.
- *
- *     * Other pending tasks are not aborted when a higher-priority
- *     task is scheduled, as their priorities only affect them before
- *     they are started (to know when to start them).
+ * While a high-priority task is running, low-priority tasks may be
+ * interrupted and restarted later. Tasks between the thresholds keep running.
  */
 export interface IPrioritizerPrioritySteps {
+  /** Tasks with a priority number at or above this value have low priority. */
   low: number;
+  /** Tasks with a priority number at or below this value have high priority. */
   high: number;
 }
 
@@ -453,12 +444,16 @@ export interface IPrioritizerPrioritySteps {
  */
 export interface ITaskPrioritizerCallbacks {
   /**
-   * Callback called just before the `TaskPrioritizer` temporarily cancels
-   * a task, to prioritize higher-priority tasks.
+   * Callback called once the `TaskPrioritizer` temporarily cancelled a task,
+   * to prioritize higher-priority tasks.
    *
-   * Interrupted tasks are restarted from scratch at a later time.
+   * The `CancellationSignal` given to the task has been triggered before this
+   * function is called.
+   *
+   * The prioritizer may call the task function again to retry from scratch.
+   * If it receives a successful result before retrying, it skips the retry.
    */
-  beforeInterrupted(): void;
+  onInterrupted(): void;
   /**
    * Callback called when the task ended just before the `TaskPrioritizer`
    * chooses the next task(s) to run.
