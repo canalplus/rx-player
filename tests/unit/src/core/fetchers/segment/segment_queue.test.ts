@@ -474,6 +474,31 @@ describe("SegmentQueue", () => {
       expect(empty).not.toHaveBeenCalled();
     });
 
+    it("does not restart a second downloaded head while both await init", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const wanted = queue.resetForContent(makeContent(), true, undefined);
+      const initSegment = { segment: makeSegment("init") as any, priority: 0 };
+      const ended: string[] = [];
+      queue.addEventListener("segmentRequestEnded", (segment) => ended.push(segment.id));
+      for (const [id, requestIndex] of [
+        ["A", 0],
+        ["B", 2],
+      ] as const) {
+        wanted.setValue({
+          initSegment,
+          segmentQueue: [{ segment: makeSegment(id) as any, priority: 1 }],
+        });
+        const callbacks = captureRequestCallbacks(requestIndex);
+        callbacks.onChunk(() => ({ segmentType: "media" }));
+        callbacks.onAllChunksReceived();
+        callbacks.beforeEnded();
+      }
+      captureRequestCallbacks(1).onChunk(() => ({ segmentType: "init" }));
+      expect(ended).toEqual(["A", "B"]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
+      expect(wanted.getValue().segmentQueue).toEqual([]);
+    });
+
     it("emits error and stops when the request promise rejects", async () => {
       let rejectRequest!: (err: unknown) => void;
       mockCreateRequest.mockReturnValueOnce(

@@ -159,7 +159,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       currentCanceller,
       initSegmentRequest: null,
       mediaSegmentRequest: null,
-      mediaSegmentAwaitingInitMetadata: null,
+      mediaSegmentsAwaitingInitMetadata: new Set<string>(),
     };
     this._currentContentInfo = currentContentInfo;
 
@@ -182,8 +182,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 
         if (
           segmentQueue.length > 0 &&
-          segmentQueue[0].segment.id ===
-            currentContentInfo.mediaSegmentAwaitingInitMetadata
+          currentContentInfo.mediaSegmentsAwaitingInitMetadata.has(
+            segmentQueue[0].segment.id,
+          )
         ) {
           // The most needed segment is still the same one, and there's no need to
           // update its priority as the request already ended, just quit.
@@ -327,6 +328,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         this.trigger("emptyQueue", null);
         return;
       }
+      if (contentInfo.mediaSegmentsAwaitingInitMetadata.has(startingSegment.segment.id)) {
+        return;
+      }
       const canceller = new TaskCanceller(
         "SegmentQueue media segments queue " + content.adaptation.type,
       );
@@ -354,9 +358,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         if (contentInfo.mediaSegmentRequest?.canceller === canceller) {
           contentInfo.mediaSegmentRequest = null;
         }
-        if (contentInfo.mediaSegmentAwaitingInitMetadata === segment.id) {
-          contentInfo.mediaSegmentAwaitingInitMetadata = null;
-        }
+        contentInfo.mediaSegmentsAwaitingInitMetadata.delete(segment.id);
         isTaskComplete = true;
         isWaitingOnInitSegment = false;
       });
@@ -499,10 +501,8 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             if (!isWaitingOnInitSegment) {
               this.trigger("fullyLoadedSegment", segment);
             } else {
-              contentInfo.mediaSegmentAwaitingInitMetadata = segment.id;
               initSegmentInfoRef.waitUntilDefined(
                 () => {
-                  contentInfo.mediaSegmentAwaitingInitMetadata = null;
                   isWaitingOnInitSegment = false;
                   this.trigger("fullyLoadedSegment", segment);
                 },
@@ -517,16 +517,27 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
            */
           beforeEnded: (): void => {
             if (isTaskComplete) {
+              unlinkCanceller();
               return;
             }
-            unlinkCanceller();
-            contentInfo.mediaSegmentRequest = null;
+            if (contentInfo.mediaSegmentRequest?.canceller === canceller) {
+              contentInfo.mediaSegmentRequest = null;
+            }
 
             if (isWaitingOnInitSegment) {
-              initSegmentInfoRef.waitUntilDefined(continueToNextSegment, {
-                clearSignal: canceller.signal,
-              });
+              contentInfo.mediaSegmentsAwaitingInitMetadata.add(segment.id);
+              // The download is over, but stop/reset must still cancel deferred
+              // parsing. Keep the link only until that work finishes.
+              initSegmentInfoRef.waitUntilDefined(
+                () => {
+                  contentInfo.mediaSegmentsAwaitingInitMetadata.delete(segment.id);
+                  unlinkCanceller();
+                  continueToNextSegment();
+                },
+                { clearSignal: canceller.signal },
+              );
             } else {
+              unlinkCanceller();
               continueToNextSegment();
             }
           },
@@ -828,8 +839,8 @@ interface ISegmentQueueContentInfo {
   initSegmentInfoRef: SharedReference<number | undefined | null>;
 
   /**
-   * ID of a downloaded media segment waiting for init metadata, or `null` if
-   * none is recorded. A request for another segment may already be pending.
+   * Downloaded media segments that still need init metadata to finish parsing.
+   * Other media segments can be requested while these wait.
    */
-  mediaSegmentAwaitingInitMetadata: string | null;
+  mediaSegmentsAwaitingInitMetadata: Set<string>;
 }
