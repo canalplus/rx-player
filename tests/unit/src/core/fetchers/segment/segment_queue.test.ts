@@ -360,6 +360,120 @@ describe("SegmentQueue", () => {
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
     });
 
+    it("emits segmentRequestEnded for a media segment before the next request", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), false, undefined);
+
+      const seg1 = makeSegment("s1");
+      const seg2 = makeSegment("s2");
+      let requestedOnEnd: unknown;
+      let requestsOnEnd = -1;
+      const requestEndedHandler = vi.fn(() => {
+        requestedOnEnd = queue.getRequestedMediaSegment();
+        requestsOnEnd = mockCreateRequest.mock.calls.length;
+      });
+      queue.addEventListener("segmentRequestEnded", requestEndedHandler);
+
+      downloadQueue.setValue({
+        initSegment: null,
+        segmentQueue: [
+          { segment: seg1 as any, priority: 1 },
+          { segment: seg2 as any, priority: 1 },
+        ],
+      });
+
+      const cbs = captureRequestCallbacks(0);
+      cbs.onAllChunksReceived();
+      expect(requestEndedHandler).not.toHaveBeenCalled();
+
+      cbs.beforeEnded();
+      expect(requestEndedHandler).toHaveBeenCalledTimes(1);
+      expect(requestEndedHandler).toHaveBeenCalledWith(seg1);
+      expect(requestedOnEnd).toBeNull();
+      expect(requestsOnEnd).toBe(1);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it("doesn't request twice if a segmentRequestEnded listener restarts the queue", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), false, undefined);
+
+      const seg1 = makeSegment("s1");
+      const seg2 = makeSegment("s2");
+      queue.addEventListener("segmentRequestEnded", () => {
+        downloadQueue.setValue({
+          initSegment: null,
+          segmentQueue: [{ segment: seg2 as any, priority: 1 }],
+        });
+      });
+
+      downloadQueue.setValue({
+        initSegment: null,
+        segmentQueue: [{ segment: seg1 as any, priority: 1 }],
+      });
+
+      captureRequestCallbacks(0).beforeEnded();
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      expect((mockCreateRequest.mock.calls[1][0] as { segment: unknown }).segment).toBe(
+        seg2,
+      );
+      expect(queue.getRequestedMediaSegment()).toBe(seg2);
+    });
+
+    it("keeps a fresh request for the same head when interrupted during handoff", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const wanted = queue.resetForContent(makeContent(), false, undefined);
+      const item = { segment: makeSegment("A") as any, priority: 1 };
+      queue.addEventListener("segmentRequestEnded", () => {
+        expect(wanted.getValue().segmentQueue).toEqual([]);
+        interruptedRef.setValue(true);
+        wanted.setValue({ initSegment: null, segmentQueue: [item] });
+      });
+      wanted.setValue({ initSegment: null, segmentQueue: [item] });
+      captureRequestCallbacks().onAllChunksReceived();
+      captureRequestCallbacks().beforeEnded();
+      expect(mockCreateRequest).toHaveBeenCalledTimes(1);
+      interruptedRef.setValue(false);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      expect(queue.getRequestedMediaSegment()).toBe(item.segment);
+    });
+
+    it("emits emptyQueue when init arrives while media loading is interrupted", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const wanted = queue.resetForContent(makeContent(), true, undefined);
+      const empty = vi.fn();
+      queue.addEventListener("emptyQueue", empty);
+      const initSegment = { segment: makeSegment("init") as any, priority: 0 };
+      wanted.setValue({
+        initSegment,
+        segmentQueue: [{ segment: makeSegment("media") as any, priority: 1 }],
+      });
+      const media = captureRequestCallbacks(0);
+      media.onChunk(() => ({ segmentType: "media" }));
+      media.onAllChunksReceived();
+      media.beforeEnded();
+      wanted.setValue({ initSegment, segmentQueue: [] });
+      interruptedRef.setValue(true);
+      expect(empty).not.toHaveBeenCalled();
+      captureRequestCallbacks(1).onChunk(() => ({ segmentType: "init" }));
+      expect(empty).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not emit emptyQueue after an end listener stops the queue", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const wanted = queue.resetForContent(makeContent(), false, undefined);
+      const empty = vi.fn();
+      queue.addEventListener("emptyQueue", empty);
+      queue.addEventListener("segmentRequestEnded", () => queue.stop("done"));
+      wanted.setValue({
+        initSegment: null,
+        segmentQueue: [{ segment: makeSegment("A") as any, priority: 1 }],
+      });
+      captureRequestCallbacks().onAllChunksReceived();
+      captureRequestCallbacks().beforeEnded();
+      expect(empty).not.toHaveBeenCalled();
+    });
+
     it("emits error and stops when the request promise rejects", async () => {
       let rejectRequest!: (err: unknown) => void;
       mockCreateRequest.mockReturnValueOnce(
@@ -484,6 +598,34 @@ describe("SegmentQueue", () => {
       cbs.onAllChunksReceived();
 
       expect(fullyLoadedHandler).toHaveBeenCalledWith(initSeg);
+    });
+
+    it("emits segmentRequestEnded for init segment once no longer requested", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), true, undefined);
+
+      const initSeg = makeSegment("init-1");
+      let requestedOnEnd: unknown;
+      const requestEndedHandler = vi.fn(() => {
+        requestedOnEnd = queue.getRequestedInitSegment();
+      });
+      queue.addEventListener("segmentRequestEnded", requestEndedHandler);
+
+      downloadQueue.setValue({
+        initSegment: { segment: initSeg as any, priority: 0 },
+        segmentQueue: [],
+      });
+
+      const cbs = captureRequestCallbacks(0);
+      const fakeInitData = { segmentType: "init", initTimescale: 90000 };
+      cbs.onChunk(() => fakeInitData as any);
+      cbs.onAllChunksReceived();
+      expect(requestEndedHandler).not.toHaveBeenCalled();
+
+      cbs.beforeEnded();
+      expect(requestEndedHandler).toHaveBeenCalledTimes(1);
+      expect(requestEndedHandler).toHaveBeenCalledWith(initSeg);
+      expect(requestedOnEnd).toBeNull();
     });
   });
 
