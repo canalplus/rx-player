@@ -28,36 +28,54 @@ export default function createCancellablePromise<T>(
   cancellationSignal: CancellationSignal,
   cb: (resolve: (val: T) => void, reject: (err: unknown) => void) => (() => void) | void,
 ): Promise<T> {
-  let abortingLogic: (() => void) | void;
   return new Promise((res, rej) => {
     if (cancellationSignal.cancellationError !== null) {
       // If the signal was already triggered before, do not even call `cb`
       return rej(cancellationSignal.cancellationError);
     }
 
-    let hasUnregistered = false;
-    abortingLogic = cb(
-      function onCancellablePromiseSuccess(val: T) {
-        cancellationSignal.deregister(onCancellablePromiseCancellation);
-        hasUnregistered = true;
-        res(val);
-      },
-      function onCancellablePromiseFailure(err: unknown) {
-        cancellationSignal.deregister(onCancellablePromiseCancellation);
-        hasUnregistered = true;
-        rej(err);
-      },
-    );
+    let hasFinished = false;
+    let abortingLogic: (() => void) | void;
+    try {
+      abortingLogic = cb(onCancellablePromiseSuccess, onCancellablePromiseFailure);
+    } catch (error) {
+      onCancellablePromiseFailure(error);
+    }
 
-    if (!hasUnregistered) {
+    if (!hasFinished) {
+      // Register after setup so cleanup is available. If already cancelled,
+      // register calls the listener immediately.
       cancellationSignal.register(onCancellablePromiseCancellation);
     }
 
-    function onCancellablePromiseCancellation(error: CancellationError) {
-      if (abortingLogic !== undefined) {
-        abortingLogic();
+    function tryFinish(): boolean {
+      // Cancellation may have occurred during setup or be running its listeners.
+      if (hasFinished || cancellationSignal.isCancelled()) {
+        return false;
       }
-      rej(error);
+      hasFinished = true;
+      cancellationSignal.deregister(onCancellablePromiseCancellation);
+      return true;
+    }
+
+    function onCancellablePromiseSuccess(val: T) {
+      if (tryFinish()) {
+        res(val);
+      }
+    }
+
+    function onCancellablePromiseFailure(err: unknown) {
+      if (tryFinish()) {
+        rej(err);
+      }
+    }
+
+    function onCancellablePromiseCancellation(error: CancellationError) {
+      try {
+        abortingLogic?.();
+      } finally {
+        rej(error);
+      }
     }
   });
 }
