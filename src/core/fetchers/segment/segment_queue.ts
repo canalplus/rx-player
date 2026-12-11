@@ -432,6 +432,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           ): void => {
             const initTimescale = initSegmentInfoRef.getValue();
             if (initTimescale !== undefined) {
+              // we loaded the corresponding init segment
+
+              // XXX TODO: Shouldn't we just exit early with `isTaskComplete` in any case?
               if (isTaskComplete) {
                 return;
               }
@@ -439,6 +442,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                 const parsed = parse(initTimescale ?? undefined);
                 emitChunk(parsed);
               } catch (error) {
+                // XXX TODO: This condition is complex... Is it needed here?
                 if (
                   this._currentContentInfo !== contentInfo ||
                   (isWaitingOnInitSegment &&
@@ -456,6 +460,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               // but I found it globally clearer to segregate the two cases,
               // especially to always have a meaningful `isWaitingOnInitSegment`
               // boolean which is a very important variable.
+              // XXX TODO: Still makes sense to "segregate"?
               initSegmentInfoRef.waitUntilDefined(
                 (actualTimescale) => {
                   if (isTaskComplete) {
@@ -465,6 +470,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                     const parsed = parse(actualTimescale ?? undefined);
                     emitChunk(parsed);
                   } catch (error) {
+                    // XXX TODO: This condition is complex... Is it needed here?
                     if (
                       this._currentContentInfo !== contentInfo ||
                       (isWaitingOnInitSegment &&
@@ -612,6 +618,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         },
         beforeEnded: () => {
           unlinkCanceller();
+          // XXX TODO Only reset it if it is still this request
           contentInfo.initSegmentRequest = null;
           isComplete = true;
           this.trigger("segmentRequestEnded", segment);
@@ -646,6 +653,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     });
 
     canceller.signal.register(() => {
+      // XXX TODO Only reset it if it is still this request
       contentInfo.initSegmentRequest = null;
       if (isComplete) {
         return;
@@ -803,10 +811,7 @@ interface ISegmentQueueContentInfo {
    * are only removed from it once their request has succeeded.
    */
   downloadQueue: SharedReference<ISegmentQueueItem>;
-  /**
-   * Allows to stop listening to queue updates and stop performing requests.
-   * Set to `null` if the SegmentQueue is not started right now.
-   */
+  /** Allows to stop listening to queue updates and stop performing requests. */
   currentCanceller: TaskCanceller;
   /**
    * Pending request for the initialization segment.
