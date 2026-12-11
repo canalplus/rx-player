@@ -235,6 +235,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               prevPriority: currentSegmentRequest.priority,
               newPriority: nextItem.priority,
             });
+            currentSegmentRequest.priority = nextItem.priority;
             this._segmentFetcher.updatePriority(
               currentSegmentRequest.request,
               nextItem.priority,
@@ -252,6 +253,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         const initSegmentRequest = currentContentInfo.initSegmentRequest;
         if (next.initSegment !== null && initSegmentRequest !== null) {
           if (next.initSegment.priority !== initSegmentRequest.priority) {
+            initSegmentRequest.priority = next.initSegment.priority;
             this._segmentFetcher.updatePriority(
               initSegmentRequest.request,
               next.initSegment.priority,
