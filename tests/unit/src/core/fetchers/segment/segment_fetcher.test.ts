@@ -245,6 +245,10 @@ describe("createSegmentFetcher", () => {
 
       expect(mockScheduleRequestWithCdns).not.toHaveBeenCalled();
       expect(onChunk).toHaveBeenCalledTimes(1);
+      expect(onAllChunksReceived).toHaveBeenCalledTimes(1);
+      expect(onAllChunksReceived.mock.invocationCallOrder[0]).toBeGreaterThan(
+        onChunk.mock.invocationCallOrder[0],
+      );
       // The parser function should invoke parseSegment
       const parseFn = onChunk.mock.calls[0][0];
       parseFn(undefined);
