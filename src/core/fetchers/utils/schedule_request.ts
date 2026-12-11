@@ -22,8 +22,10 @@ import {
 import log from "../../../log.ts";
 import type { ICdnMetadata } from "../../../parsers/manifest/index.ts";
 import cancellableSleep from "../../../utils/cancellable_sleep.ts";
+import createCancellablePromise from "../../../utils/create_cancellable_promise.ts";
 import getFuzzedDelay from "../../../utils/get_fuzzed_delay.ts";
 import getTimestamp from "../../../utils/monotonic_timestamp.ts";
+import noop from "../../../utils/noop.ts";
 import { RequestError } from "../../../utils/request/index.ts";
 import type { CancellationSignal } from "../../../utils/task_canceller.ts";
 import TaskCanceller from "../../../utils/task_canceller.ts";
@@ -296,72 +298,64 @@ export async function scheduleRequestWithCdns<T>(
    * Request the corresponding CDN after the optional backoff needed before
    * requesting it.
    *
-   * If a new CDN become prioritary in the meantime, request it instead, again
-   * awaiting its optional backoff delay if it exists.
+   * If a new CDN become prioritary during that backoff, request it instead,
+   * again awaiting its optional backoff delay if it exists.
+   *
+   * CDN priorities are only considered while waiting: once a request has
+   * started, another CDN is only requested if that request fails.
    * @param {string|null} nextWantedCdn
    * @param {*} prevRequestError
    * @returns {Promise}
    */
-  function waitPotentialBackoffAndRequest(
+  async function waitPotentialBackoffAndRequest(
     nextWantedCdn: ICdnMetadata | null,
     prevRequestError: unknown,
   ): Promise<T> {
-    const nextCdnAttemptObj = missedAttempts.get(nextWantedCdn);
-    if (nextCdnAttemptObj === undefined || nextCdnAttemptObj.blockedUntil === undefined) {
-      return requestCdn(nextWantedCdn);
-    }
-
-    const now = getTimestamp();
-    const blockedFor = nextCdnAttemptObj.blockedUntil - now;
-    if (blockedFor <= 0) {
-      return requestCdn(nextWantedCdn);
-    }
-
-    const canceller = new TaskCanceller("Request Backoff");
-    canceller.linkToSignal(cancellationSignal);
-    return new Promise<T>((res, rej) => {
-      cdnPrioritizer?.addEventListener(
-        "priorityChange",
-        () => {
-          const updatedPrioritaryCdn = getCdnToRequest();
-          if (cancellationSignal.isCancelled()) {
-            return;
-          }
-          if (updatedPrioritaryCdn === undefined) {
-            return cleanAndReject(prevRequestError);
-          }
-          if (updatedPrioritaryCdn !== nextWantedCdn) {
-            canceller.cancel("new prioritized CDN");
-            waitPotentialBackoffAndRequest(updatedPrioritaryCdn, prevRequestError).then(
-              cleanAndResolve,
-              cleanAndReject,
-            );
-          }
-        },
-        canceller.signal,
-      );
-
-      cancellableSleep(blockedFor, canceller.signal).then(
-        () => requestCdn(nextWantedCdn).then(cleanAndResolve, cleanAndReject),
-        (err) => {
-          if (cancellationSignal.isCancelled()) {
-            cleanAndReject(cancellationSignal.cancellationError);
-          } else if (!canceller.isUsed() || !TaskCanceller.isCancellationError(err)) {
-            cleanAndReject(err);
-          }
-          // Cancelling the backoff to switch CDN does not cancel the request.
-          // Its result will come from the new CDN instead.
-        },
-      );
-
-      function cleanAndResolve(response: T) {
-        canceller.cancel("request succeeded");
-        res(response);
+    let wantedCdn: ICdnMetadata | null | undefined = nextWantedCdn;
+    while (true) {
+      if (wantedCdn === undefined) {
+        throw prevRequestError;
       }
-      function cleanAndReject(err: unknown) {
-        canceller.cancel("request failed");
-        rej(err);
+
+      const blockedUntil = missedAttempts.get(wantedCdn)?.blockedUntil;
+      if (blockedUntil === undefined) {
+        return requestCdn(wantedCdn);
       }
+      const blockedFor = blockedUntil - getTimestamp();
+      if (blockedFor <= 0) {
+        return requestCdn(wantedCdn);
+      }
+
+      await waitBackoffOrPriorityChange(blockedFor);
+      if (cancellationSignal.cancellationError !== null) {
+        throw cancellationSignal.cancellationError;
+      }
+
+      // Either the backoff is over or another CDN may now be preferred
+      wantedCdn = getCdnToRequest();
+    }
+  }
+
+  /**
+   * Wait until either `delay` milliseconds have elapsed or CDN priorities
+   * have changed, whichever happens first.
+   *
+   * Rejects if `cancellationSignal` is triggered.
+   * @param {number} delay
+   * @returns {Promise}
+   */
+  function waitBackoffOrPriorityChange(delay: number): Promise<void> {
+    return createCancellablePromise(cancellationSignal, (resolve) => {
+      const waitCanceller = new TaskCanceller("Request Backoff");
+
+      function stopWaiting(): void {
+        waitCanceller.cancel("backoff wait ended");
+        resolve();
+      }
+
+      cancellableSleep(delay, waitCanceller.signal).then(stopWaiting, noop);
+      cdnPrioritizer?.addEventListener("priorityChange", stopWaiting, waitCanceller.signal);
+      return () => waitCanceller.cancel("request cancelled");
     });
   }
 
