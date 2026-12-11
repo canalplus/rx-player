@@ -206,7 +206,21 @@ class SharedReference<T> {
     this._listeners.push(cbObj);
 
     if (params.emitCurrentValue === true) {
-      cb(this._value, unlisten);
+      try {
+        cb(this._value, unlisten);
+      } catch (err) {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+        if ((__ENVIRONMENT__.CURRENT_ENV as number) === (__ENVIRONMENT__.DEV as number)) {
+          throw err instanceof Error ? err : new Error("SharedReference: listener error");
+        }
+        // Cannot use our logger here because it depends on `SharedReference`
+        // (through `getMonotonicTimeStamp`), leading to a cyclic dependency.
+        // eslint-disable-next-line no-console
+        console.error(
+          "RxPlayer: SharedReference error",
+          err instanceof Error ? err : null,
+        );
+      }
     }
 
     if (this._isFinished || cbObj.hasBeenCleared) {
