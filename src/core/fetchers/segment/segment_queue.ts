@@ -736,9 +736,6 @@ export interface ISegmentQueueItem {
    * A potential initialization segment that needs to be loaded and parsed.
    * It will generally be requested in parralel of the first media segments.
    *
-   * Can be set to `null` if you don't need to load the initialization segment
-   * for now.
-   *
    * If the `SegmentQueue`'s `hasInitSegment` constructor option has been
    * set to `true`, no media segment will be parsed before the initialization
    * segment has been loaded and parsed.
