@@ -19,7 +19,10 @@ import { extractCompleteChunks } from "../../parsers/containers/isobmff/index.ts
 import { concat } from "../../utils/byte_parsing.ts";
 import type { IFetchedDataObject } from "../../utils/request/fetch.ts";
 import fetchRequest from "../../utils/request/fetch.ts";
-import type { CancellationSignal } from "../../utils/task_canceller.ts";
+import type {
+  CancellationError,
+  CancellationSignal,
+} from "../../utils/task_canceller.ts";
 import type {
   ISegmentLoaderCallbacks,
   ISegmentLoaderResultChunkedComplete,
@@ -53,12 +56,21 @@ export default async function loadChunkedSegmentData(
   cancelSignal: CancellationSignal,
 ): Promise<ISegmentLoaderResultChunkedComplete> {
   let partialChunk: Uint8Array | null = null;
+  /**
+   * Set to the `CancellationError` that led to loaded data not being
+   * communicated. `null` if all loaded data was communicated.
+   */
+  let droppedDataError: CancellationError | null = null;
 
   /**
    * Called each time `fetch` has new data available.
    * @param {Object} info
    */
   function onData(info: IFetchedDataObject): void {
+    droppedDataError ??= cancelSignal.cancellationError;
+    if (droppedDataError !== null) {
+      return;
+    }
     const chunk = new Uint8Array(info.chunk);
     const concatenated = partialChunk !== null ? concat(partialChunk, chunk) : chunk;
     const res = extractCompleteChunks(concatenated);
@@ -66,6 +78,10 @@ export default async function loadChunkedSegmentData(
     partialChunk = res[1];
     if (completeChunks !== null) {
       completeChunks.forEach((completedChunk) => {
+        droppedDataError ??= cancelSignal.cancellationError;
+        if (droppedDataError !== null) {
+          return;
+        }
         try {
           callbacks.onNewChunk(completedChunk);
         } catch (err) {
@@ -103,6 +119,9 @@ export default async function loadChunkedSegmentData(
     connectionTimeout: requestOptions.connectionTimeout,
     cancelSignal,
   });
+  if (droppedDataError !== null) {
+    throw droppedDataError;
+  }
   return {
     resultType: "chunk-complete" as const,
     resultData: res,
