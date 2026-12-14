@@ -213,10 +213,13 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     hasNewerUpdate: () => boolean,
   ): void {
     const { content, currentCanceller, mediaAwaitingInit } = currentContentInfo;
+    if (isMediaSegmentFinishing(currentContentInfo)) {
+      return;
+    }
     const { segmentQueue } = queue;
 
     if (mediaAwaitingInit !== null) {
-      if (mediaAwaitingInit.id === segmentQueue[0]?.segment.id) {
+      if (mediaAwaitingInit.segment.id === segmentQueue[0]?.segment.id) {
         // This is an invariant check: if the now most wanted segment is already
         // loaded and waiting, we don't want any media request
         if (currentContentInfo.mediaSegmentRequest !== null) {
@@ -296,6 +299,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     next: ISegmentQueueItem,
   ): void {
     const { content, initSegmentRequest } = currentContentInfo;
+    if (initSegmentRequest?.finishedLoadingData === true) {
+      return;
+    }
     if (next.initSegment !== null && initSegmentRequest !== null) {
       if (next.initSegment.priority !== initSegmentRequest.priority) {
         initSegmentRequest.priority = next.initSegment.priority;
@@ -327,10 +333,17 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     contentInfo: ISegmentQueueContentInfo,
     reason: string | undefined,
   ): void {
-    if (contentInfo.mediaSegmentRequest !== null) {
-      contentInfo.mediaSegmentRequest.canceller.cancel(
-        reason ?? "SegmentQueue media restart",
-      );
+    if (isMediaSegmentFinishing(contentInfo)) {
+      return;
+    }
+    const previous = contentInfo.mediaSegmentRequest;
+    if (previous !== null) {
+      previous.canceller.cancel(reason ?? "SegmentQueue media restart");
+      // A cancellation callback may have already started the next request.
+      const current = contentInfo.mediaSegmentRequest;
+      if (current !== null && current !== previous) {
+        return;
+      }
     }
 
     const { downloadQueue, content, initSegmentInfoRef, currentCanceller } = contentInfo;
@@ -351,7 +364,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         this.trigger("emptyQueue", null);
         return;
       }
-      if (contentInfo.mediaAwaitingInit?.id === startingSegment.segment.id) {
+      if (contentInfo.mediaAwaitingInit?.segment.id === startingSegment.segment.id) {
         return;
       }
       const canceller = new TaskCanceller(
@@ -532,6 +545,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               return;
             }
             if (!isWaitingOnInitSegment) {
+              pendingRequest.finishedLoadingData = true;
               this.trigger("fullyLoadedSegment", segment);
             } else {
               initSegmentInfoRef.waitUntilDefined(
@@ -540,6 +554,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                     return;
                   }
                   isWaitingOnInitSegment = false;
+                  pendingRequest.finishedLoadingData = true;
                   this.trigger("fullyLoadedSegment", segment);
                 },
                 { clearSignal: canceller.signal },
@@ -567,7 +582,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             contentInfo.mediaSegmentRequest = null;
 
             if (isWaitingOnInitSegment) {
-              contentInfo.mediaAwaitingInit = { id: segment.id, canceller };
+              contentInfo.mediaAwaitingInit = pendingRequest;
               // The download is over, but stop/reset must still cancel deferred
               // parsing. Keep the link only until that work finishes.
               initSegmentInfoRef.waitUntilDefined(
@@ -590,7 +605,13 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         canceller.signal,
       );
 
-      const pendingRequest = { segment, priority, request, canceller };
+      const pendingRequest = {
+        segment,
+        priority,
+        request,
+        canceller,
+        finishedLoadingData: false,
+      };
       contentInfo.mediaSegmentRequest = pendingRequest;
       request.start();
     };
@@ -692,6 +713,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         },
         onAllChunksReceived: (): void => {
           if (!hasEnded && !canceller.isUsed()) {
+            pendingRequest.finishedLoadingData = true;
             this.trigger("fullyLoadedSegment", segment);
           }
         },
@@ -699,10 +721,23 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       canceller.signal,
     );
 
-    const pendingRequest = { segment, priority, request, canceller };
+    const pendingRequest = {
+      segment,
+      priority,
+      request,
+      canceller,
+      finishedLoadingData: false,
+    };
     contentInfo.initSegmentRequest = pendingRequest;
     request.start();
   }
+}
+
+function isMediaSegmentFinishing(contentInfo: ISegmentQueueContentInfo): boolean {
+  return (
+    contentInfo.mediaSegmentRequest?.finishedLoadingData === true ||
+    contentInfo.mediaAwaitingInit?.finishedLoadingData === true
+  );
 }
 
 /**
@@ -740,21 +775,36 @@ export interface ISegmentQueueEvent<T> {
    */
   parsedMediaSegment: IParsedSegmentPayload<T>;
   /**
-   * Notify that a media or initialization segment has been fully-loaded.
+   * Notify that a media or initialization segment's data has been
+   * fully-communicated through the corresponding `parsedMediaSegment` or
+   * parsedInitSegment` event(s).
    *
-   * Note that this event only means that the segment has been communicated
-   * fully, not that its scheduling is done: under some rare priority-reordering
-   * situation, the same segment might be reloaded again from scratch by the
-   * `SegmentQueue` even if it already sent that event, in which case, the usual
-   * events (including this one) will also be sent again.
+   * Note that this event only indicates that you should now have received all
+   * data from that segment. Left processing linked to its request might still
+   * be pending and the next request is not yet started. Thus calling e.g.
+   * the `stop` or `resetForContent` API at this step might interrupt valuable
+   * work.
+   *
+   * The event indicating that the segment is now fully-processed is
+   * `segmentRequestEnded` which should be triggered just after this one.
+   *
+   * Dispatching a new queue on this event has (voluntarily) tolerant semantics;
+   * having that same segment at the top won't load it again, and not having it
+   * won't interrupt the request's termination.
+   *
+   * Also note that under some rare priority-reordering situation, the same
+   * segment might be reloaded again from scratch by the `SegmentQueue` even if
+   * it already sent that event, in which case, the usual events (including this
+   * one) will also be sent again.
    */
   fullyLoadedSegment: ISegment;
   /**
-   * Notify that the request for a segment ended with success and that the
-   * `SegmentQueue` does not consider it as pending anymore.
+   * Notify that the request for a segment ended with success and that the next
+   * request will now start.
    *
    * Unlike `fullyLoadedSegment`, the request is completely done at that
-   * point: the `SegmentQueue` won't load that segment again unless asked to.
+   * point: if the next communicated queue continue to provide it, we'll
+   * consider that it needs to be loaded again.
    *
    * Always sent after the `fullyLoadedSegment` event for the same segment.
    */
@@ -805,9 +855,14 @@ export interface ISegmentQueueItem {
   initSegment: IQueuedSegment | null;
 
   /**
-   * Queue of media segments to request.
-   * Updating this queue can cancel a request in progress if its segment is
-   * no longer needed or another segment is needed first.
+   * Queue of media segments you need to load.
+   *
+   * Dispatching a new queue can cancel a request in progress if the head of
+   * the new queue points to another segment or if the queue is now empty.
+   *
+   * While a queue is active, each segment will be loaded in order until its
+   * corresponding `segmentRequestEnded` event. Look at event documentation
+   * to know how to process requested segments.
    */
   segmentQueue: IQueuedSegment[];
 }
@@ -822,6 +877,8 @@ interface ISegmentRequestObject {
   priority: number;
   /** Allows to cancel that segment from being requested. */
   canceller: TaskCanceller;
+  /** Whether `fullyLoadedSegment` has been emitted for this request. */
+  finishedLoadingData: boolean;
 }
 
 /** Context for segments downloaded through the SegmentQueue. */
@@ -869,5 +926,5 @@ interface ISegmentQueueContentInfo {
    * Downloaded media retained for the current head until init metadata arrives.
    * Stays set through deferred parsing to avoid requesting the same head again.
    */
-  mediaAwaitingInit: { id: string; canceller: TaskCanceller } | null;
+  mediaAwaitingInit: ISegmentRequestObject | null;
 }
