@@ -222,7 +222,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       return;
     }
     if (mediaAwaitingInit !== null) {
-      if (mediaAwaitingInit.segment.id === nextItem?.segment.id) {
+      if (nextItem !== undefined && mediaAwaitingInit.segment.id === nextItem.segment.id) {
         // This is an invariant check: if the now most wanted segment is already
         // loaded and waiting, we don't want any media request
         if (currentContentInfo.mediaSegmentRequest !== null) {
@@ -319,7 +319,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     if (
       initSegment === null ||
       initSegmentLoaded ||
-      initSegmentRequest?.finishedLoadingData === true
+      (initSegmentRequest !== null && initSegmentRequest.finishedLoadingData)
     ) {
       return;
     }
@@ -393,7 +393,11 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         this.trigger("emptyQueue", null);
         return;
       }
-      if (contentInfo.mediaAwaitingInit?.segment.id === startingSegment.segment.id) {
+      const { mediaAwaitingInit } = contentInfo;
+      if (
+        mediaAwaitingInit !== null &&
+        mediaAwaitingInit.segment.id === startingSegment.segment.id
+      ) {
         return;
       }
       const canceller = new TaskCanceller(
@@ -414,21 +418,15 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       /** If `true`, no work remains for this segment, including parsing. */
       let isTaskComplete = false;
 
-      /**
-       * If true, we're currently waiting for the initialization segment to be
-       * parsed before parsing a received chunk.
-       */
-      let isWaitingOnInitSegment = false;
-
       canceller.signal.register(() => {
-        if (contentInfo.mediaSegmentRequest?.canceller === canceller) {
+        const { mediaSegmentRequest, mediaAwaitingInit: awaitingInit } = contentInfo;
+        if (mediaSegmentRequest !== null && mediaSegmentRequest.canceller === canceller) {
           contentInfo.mediaSegmentRequest = null;
         }
-        if (contentInfo.mediaAwaitingInit?.canceller === canceller) {
+        if (awaitingInit !== null && awaitingInit.canceller === canceller) {
           contentInfo.mediaAwaitingInit = null;
         }
         isTaskComplete = true;
-        isWaitingOnInitSegment = false;
       });
 
       const stopQueueAndEmitError = (error: unknown, failureReason: string): void => {
@@ -452,7 +450,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       const continueToNextSegment = (): void => {
         const remaining = downloadQueue.getValue();
         const headIndex = arrayFindIndex(remaining, (item) => !item.segment.isInit);
-        if (remaining[headIndex]?.segment.id === segment.id) {
+        if (headIndex >= 0 && remaining[headIndex].segment.id === segment.id) {
           remaining.splice(headIndex, 1);
         }
         isTaskComplete = true;
@@ -469,14 +467,6 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         if (!currentCanceller.isUsed() && contentInfo.initSegmentRequest !== null) {
           this._handleInitQueueUpdate(contentInfo, downloadQueue.getValue());
         }
-      };
-
-      const isStillWantedMedia = (): boolean => {
-        const firstMedia = arrayFind(
-          downloadQueue.getValue(),
-          (item) => !item.segment.isInit,
-        );
-        return firstMedia?.segment.id === segment.id;
       };
 
       const request = this._segmentFetcher.prepareRequest(
@@ -527,24 +517,13 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                 }
                 emitChunk(parsed);
               } catch (error) {
-                // XXX TODO: This condition is complex... Is it needed here?
-                if (
-                  this._currentContentInfo !== contentInfo ||
-                  (isWaitingOnInitSegment && !isStillWantedMedia())
-                ) {
+                if (this._currentContentInfo !== contentInfo) {
                   canceller.cancel("SegmentQueue obsolete media segment");
                 } else {
                   stopQueueAndEmitError(error, "SegmentQueue media processing failure");
                 }
               }
             } else {
-              isWaitingOnInitSegment = true;
-
-              // We could also technically call `waitUntilDefined` in both cases,
-              // but I found it globally clearer to segregate the two cases,
-              // especially to always have a meaningful `isWaitingOnInitSegment`
-              // boolean which is a very important variable.
-              // XXX TODO: Still makes sense to "segregate"?
               initSegmentInfoRef.waitUntilDefined(
                 (actualTimescale) => {
                   // Init can arrive from a cancellation callback, before the
@@ -559,18 +538,19 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                     }
                     emitChunk(parsed);
                   } catch (error) {
-                    // XXX TODO: This condition is complex... Is it needed here?
+                    const firstMediaSegment = arrayFind(
+                      downloadQueue.getValue(),
+                      (item) => !item.segment.isInit,
+                    );
                     if (
                       this._currentContentInfo !== contentInfo ||
-                      (isWaitingOnInitSegment && !isStillWantedMedia())
+                      firstMediaSegment === undefined ||
+                      firstMediaSegment.segment.id !== segment.id
                     ) {
                       canceller.cancel("SegmentQueue obsolete media segment");
-                    } else {
-                      stopQueueAndEmitError(
-                        error,
-                        "SegmentQueue media processing failure",
-                      );
+                      return;
                     }
+                    stopQueueAndEmitError(error, "SegmentQueue media processing failure");
                   }
                 },
                 { clearSignal: canceller.signal },
@@ -583,22 +563,17 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             if (isTaskComplete) {
               return;
             }
-            if (!isWaitingOnInitSegment) {
-              pendingRequest.finishedLoadingData = true;
-              this.trigger("fullyLoadedSegment", segment);
-            } else {
-              initSegmentInfoRef.waitUntilDefined(
-                () => {
-                  if (canceller.isUsed()) {
-                    return;
-                  }
-                  isWaitingOnInitSegment = false;
-                  pendingRequest.finishedLoadingData = true;
-                  this.trigger("fullyLoadedSegment", segment);
-                },
-                { clearSignal: canceller.signal },
-              );
-            }
+            // Runs synchronously if init metadata is already known.
+            initSegmentInfoRef.waitUntilDefined(
+              () => {
+                if (canceller.isUsed()) {
+                  return;
+                }
+                pendingRequest.finishedLoadingData = true;
+                this.trigger("fullyLoadedSegment", segment);
+              },
+              { clearSignal: canceller.signal },
+            );
           },
 
           /**
@@ -612,7 +587,10 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             }
             if (contentInfo.mediaSegmentRequest !== pendingRequest) {
               // XXX TODO: why is this second check needed? Security?
-              if (contentInfo.mediaAwaitingInit?.canceller !== canceller) {
+              if (
+                contentInfo.mediaAwaitingInit === null ||
+                contentInfo.mediaAwaitingInit.canceller !== canceller
+              ) {
                 // XXX TODO: The message is false? The cancelled one is obsolete, not the ended?
                 canceller.cancel("Obsolete media request ended");
               }
@@ -620,7 +598,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             }
             contentInfo.mediaSegmentRequest = null;
 
-            if (isWaitingOnInitSegment) {
+            if (!pendingRequest.finishedLoadingData) {
               contentInfo.mediaAwaitingInit = pendingRequest;
               // The download is over, but stop/reset must still cancel deferred
               // parsing. Keep the link only until that work finishes.
@@ -778,9 +756,10 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 }
 
 function isMediaSegmentFinishing(contentInfo: ISegmentQueueContentInfo): boolean {
+  const { mediaSegmentRequest, mediaAwaitingInit } = contentInfo;
   return (
-    contentInfo.mediaSegmentRequest?.finishedLoadingData === true ||
-    contentInfo.mediaAwaitingInit?.finishedLoadingData === true
+    (mediaSegmentRequest !== null && mediaSegmentRequest.finishedLoadingData) ||
+    (mediaAwaitingInit !== null && mediaAwaitingInit.finishedLoadingData)
   );
 }
 

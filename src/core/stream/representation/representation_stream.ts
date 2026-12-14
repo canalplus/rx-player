@@ -288,6 +288,9 @@ export default function RepresentationStream<TSegmentDataType>(
       // terminate once either that request is finished or another segment
       // is wanted instead, whichever comes first.
 
+      // TODO: `getRequestedMediaSegment()` returns `null` for a media segment
+      // whose download ended but is still waiting for the init segment.
+      // It is then dropped here even if it's still `mostNeededSegment`.
       const mostNeededSegment = neededSegments[0];
       const currentSegmentRequest = segmentQueue.getRequestedMediaSegment();
       const nextQueue =
