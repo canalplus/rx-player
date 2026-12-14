@@ -109,7 +109,7 @@ export default function RepresentationStream<TSegmentDataType>(
   const initSegmentState: IInitSegmentState = {
     segment: representation.index.getInitSegment(),
     uniqueId: null,
-    readyState: "idle",
+    requestEnded: false,
   };
   canceller.signal.register(() => {
     // Free initialization segment if one has been declared
@@ -117,13 +117,6 @@ export default function RepresentationStream<TSegmentDataType>(
       segmentSink.freeInitSegment(initSegmentState.uniqueId);
     }
   });
-
-  /** If `true`, the current Representation has a linked initialization segment. */
-  const hasInitSegment = initSegmentState.segment !== null;
-
-  if (!hasInitSegment) {
-    initSegmentState.readyState = "ready";
-  }
 
   const drmNotifier = new EncryptionDataNotifier({
     drmSystemId,
@@ -181,7 +174,7 @@ export default function RepresentationStream<TSegmentDataType>(
     "segmentRequestEnded",
     (segment) => {
       if (segment.isInit) {
-        initSegmentState.readyState = "ready";
+        initSegmentState.requestEnded = true;
         checkStatus();
       }
     },
@@ -241,49 +234,38 @@ export default function RepresentationStream<TSegmentDataType>(
     );
     const { neededSegments } = status;
 
-    let initSegmentPriority: number | null = null;
-
-    // Add initialization segment if required
-    if (!representation.index.isInitialized()) {
-      if (initSegmentState.segment === null) {
-        log.warn("Stream", "Uninitialized index without an initialization segment", {
-          bufferType,
-          representationBitrate: content.representation.bitrate,
-        });
-      } else if (initSegmentState.readyState === "ready") {
-        log.warn(
-          "Stream",
-          "Uninitialized index with an already loaded initialization segment",
-          {
-            bufferType,
-            representationBitrate: content.representation.bitrate,
-          },
-        );
-      } else {
-        const wantedStart = observation.position.getWanted();
-        initSegmentPriority = getSegmentPriority(period.start, wantedStart);
-      }
-    } else if (
-      initSegmentState.segment !== null &&
-      // Don't bother cancelling init segments already in the process of loading
-      (initSegmentState.readyState === "loading" ||
-        (initSegmentState.readyState === "idle" && neededSegments.length > 0))
-    ) {
-      initSegmentPriority =
-        neededSegments.length > 0
-          ? neededSegments[0].priority
-          : getSegmentPriority(period.start, initialWantedTime);
-    }
-
     const terminateVal = terminate.getValue();
     if (terminateVal === null) {
-      if (initSegmentPriority !== null) {
-        initSegmentState.readyState = "loading";
+      let nextQueue = neededSegments;
+      if (!representation.index.isInitialized()) {
+        const init = initSegmentState.segment;
+        if (init === null) {
+          log.warn("Stream", "Uninitialized index without an initialization segment", {
+            bufferType,
+            representationBitrate: content.representation.bitrate,
+          });
+        } else if (initSegmentState.requestEnded) {
+          log.warn(
+            "Stream",
+            "Uninitialized index with an already loaded initialization segment",
+            {
+              bufferType,
+              representationBitrate: content.representation.bitrate,
+            },
+          );
+        } else if (
+          neededSegments.length === 0 &&
+          segmentQueue.getRequestedInitSegment() === null
+        ) {
+          nextQueue = [
+            {
+              segment: init,
+              priority: getSegmentPriority(period.start, initialWantedTime),
+            },
+          ];
+        }
       }
-      segmentsToLoadRef.setValue({
-        initSegmentPriority,
-        segmentQueue: neededSegments,
-      });
+      segmentsToLoadRef.setValue(nextQueue);
       if (canceller.signal.isCancelled()) {
         return; // previous call has stopped loading operations by side-effect
       }
@@ -292,7 +274,7 @@ export default function RepresentationStream<TSegmentDataType>(
         bufferType,
         representationBitrate: content.representation.bitrate,
       });
-      segmentsToLoadRef.setValue({ initSegmentPriority: null, segmentQueue: [] });
+      segmentsToLoadRef.setValue([]);
       if (canceller.signal.isCancelled()) {
         return; // previous call has stopped loading operations by side-effect
       }
@@ -307,25 +289,17 @@ export default function RepresentationStream<TSegmentDataType>(
       // is wanted instead, whichever comes first.
 
       const mostNeededSegment = neededSegments[0];
-      const initSegmentRequest = segmentQueue.getRequestedInitSegment();
       const currentSegmentRequest = segmentQueue.getRequestedMediaSegment();
-
       const nextQueue =
-        currentSegmentRequest === null ||
-        mostNeededSegment === undefined ||
-        currentSegmentRequest.id !== mostNeededSegment.segment.id
-          ? []
-          : [mostNeededSegment];
-
-      const nextInitPriority = initSegmentRequest === null ? null : initSegmentPriority;
-      segmentsToLoadRef.setValue({
-        initSegmentPriority: nextInitPriority,
-        segmentQueue: nextQueue,
-      });
+        mostNeededSegment !== undefined &&
+        currentSegmentRequest?.id === mostNeededSegment.segment.id
+          ? [mostNeededSegment]
+          : [];
+      segmentsToLoadRef.setValue(nextQueue);
       if (canceller.signal.isCancelled()) {
         return; // previous call has stopped loading operations by side-effect
       }
-      if (nextQueue.length === 0 && nextInitPriority === null) {
+      if (nextQueue.length === 0 && segmentQueue.getRequestedInitSegment() === null) {
         log.debug("Stream", "No request left, terminate", {
           bufferType,
           representationBitrate: content.representation.bitrate,
@@ -490,10 +464,6 @@ interface IInitSegmentState {
    * `null` either when it doesn't exist or when it has not been declared yet.
    */
   uniqueId: string | null;
-  /**
-   * - `"idle"`: not asked to the `SegmentQueue` yet.
-   * - `"loading"`: asked to the `SegmentQueue`, its request has not ended yet.
-   * - `"ready"`: its request ended, or no initialization segment.
-   */
-  readyState: "idle" | "loading" | "ready";
+  /** Whether the initialization segment's request finished. */
+  requestEnded: boolean;
 }
