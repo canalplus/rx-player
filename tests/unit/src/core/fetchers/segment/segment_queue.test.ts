@@ -575,6 +575,76 @@ describe("SegmentQueue", () => {
 
       expect(queue.getRequestedMediaSegment()).toEqual(mediaSeg);
     });
+
+    it("returns null for a media request being cancelled by a head change", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+
+      // Runs before the SegmentQueue's own cancellation listener
+      let requestedDuringCancel: unknown = "not called";
+      mockCreateRequest.mock.calls[0][3].register(() => {
+        requestedDuringCancel = queue.getRequestedMediaSegment();
+      });
+      const segB = makeMediaSegment("B");
+      downloadQueue.setValue([{ segment: segB, priority: 1 }]);
+
+      expect(requestedDuringCancel).toBeNull();
+      expect(queue.getRequestedMediaSegment()).toBe(segB);
+    });
+
+    it("returns null for a media request being cancelled by an emptied queue", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+
+      let requestedDuringCancel: unknown = "not called";
+      mockCreateRequest.mock.calls[0][3].register(() => {
+        requestedDuringCancel = queue.getRequestedMediaSegment();
+      });
+      downloadQueue.setValue([]);
+
+      expect(requestedDuringCancel).toBeNull();
+      expect(queue.getRequestedMediaSegment()).toBeNull();
+    });
+
+    it("returns null for a media request being cancelled when interruption ends", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const segA = makeMediaSegment("A");
+      downloadQueue.setValue([{ segment: segA, priority: 1 }]);
+
+      let requestedDuringCancel: unknown = "not called";
+      mockCreateRequest.mock.calls[0][3].register(() => {
+        requestedDuringCancel = queue.getRequestedMediaSegment();
+      });
+      interruptedRef.setValue(true);
+      interruptedRef.setValue(false);
+
+      expect(requestedDuringCancel).toBeNull();
+      // The same head is requested again
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      expect(queue.getRequestedMediaSegment()).toBe(segA);
+    });
+
+    it("returns a media request started during the previous one's cancellation", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const segA = makeMediaSegment("A");
+      downloadQueue.setValue([{ segment: segA, priority: 1 }]);
+
+      let requestedDuringCancel: unknown = "not called";
+      mockCreateRequest.mock.calls[0][3].register(() => {
+        downloadQueue.setValue([{ segment: segA, priority: 1 }]);
+        requestedDuringCancel = queue.getRequestedMediaSegment();
+      });
+      downloadQueue.setValue([{ segment: makeMediaSegment("B"), priority: 1 }]);
+
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      expect(mockCreateRequest.mock.calls[1][3].isCancelled()).toBe(false);
+      expect(requestedDuringCancel).toBe(segA);
+      expect(queue.getRequestedMediaSegment()).toBe(segA);
+    });
   });
 
   describe("media segment downloading", () => {

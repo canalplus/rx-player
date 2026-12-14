@@ -106,7 +106,17 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * @returns {Object | null}
    */
   public getRequestedMediaSegment(): ISegment | null {
-    return this._currentContentInfo?.mediaSegmentRequest?.segment ?? null;
+    if (
+      // Not started
+      this._currentContentInfo === null ||
+      // No request
+      this._currentContentInfo.mediaSegmentRequest === null ||
+      // Request is cancelled
+      this._currentContentInfo.mediaSegmentRequest.canceller.isUsed()
+    ) {
+      return null;
+    }
+    return this._currentContentInfo.mediaSegmentRequest.segment;
   }
 
   /**
