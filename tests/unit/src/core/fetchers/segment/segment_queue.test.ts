@@ -351,6 +351,59 @@ describe("SegmentQueue", () => {
       expect(emptyQueueHandler).toHaveBeenCalled();
     });
 
+    it("emits emptyQueue once when a cancellation callback clears the queue", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const emptyQueueHandler = vi.fn();
+      queue.addEventListener("emptyQueue", emptyQueueHandler);
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+
+      // The request's cancellation also clears the queue
+      const signal = mockCreateRequest.mock.calls[0][3];
+      signal.register(() => downloadQueue.setValue([]));
+      downloadQueue.setValue([]);
+
+      expect(signal.isCancelled()).toBe(true);
+      expect(queue.getRequestedMediaSegment()).toBeNull();
+      expect(emptyQueueHandler).toHaveBeenCalledTimes(1);
+    });
+
+    it("emits emptyQueue once when a cancellation callback clears the queue on resume", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const emptyQueueHandler = vi.fn();
+      queue.addEventListener("emptyQueue", emptyQueueHandler);
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+
+      // The request's cancellation, when resuming, clears the queue
+      const signal = mockCreateRequest.mock.calls[0][3];
+      signal.register(() => downloadQueue.setValue([]));
+      interruptedRef.setValue(true);
+      interruptedRef.setValue(false);
+
+      expect(signal.isCancelled()).toBe(true);
+      expect(queue.getRequestedMediaSegment()).toBeNull();
+      expect(emptyQueueHandler).toHaveBeenCalledTimes(1);
+    });
+
+    it("can request the same media again from its cancellation callback", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const segA = makeMediaSegment("A");
+      downloadQueue.setValue([{ segment: segA, priority: 1 }]);
+
+      // The request's cancellation asks for that same segment again
+      const signal = mockCreateRequest.mock.calls[0][3];
+      signal.register(() => downloadQueue.setValue([{ segment: segA, priority: 1 }]));
+      downloadQueue.setValue([{ segment: makeMediaSegment("B"), priority: 1 }]);
+
+      expect(signal.isCancelled()).toBe(true);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      expect(mockCreateRequest.mock.calls[0][0].segment).toBe(segA);
+      expect(mockCreateRequest.mock.calls[1][0].segment).toBe(segA);
+      expect(queue.getRequestedMediaSegment()).toBe(segA);
+    });
+
     it("emits requestRetry when onRetry callback is invoked", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const downloadQueue = queue.resetForContent(makeContent(), null, undefined);

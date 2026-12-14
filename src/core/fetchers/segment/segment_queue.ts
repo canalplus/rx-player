@@ -161,23 +161,32 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     };
     this._currentContentInfo = currentContentInfo;
 
+    /**
+     * Associate a count to the last downloadQueue iteration.
+     * Allows to cheaply detect when it is outdated.
+     */
+    let downloadQueueCounter = 0;
     this.isMediaSegmentQueueInterrupted.onUpdate(
       (val) => {
         if (!val) {
+          const cnt = downloadQueueCounter;
           log.debug("SF", "Media segment can be loaded again, restarting queue.", {
             type: content.adaptation.type,
           });
-          this._restartMediaSegmentDownloadingQueue(currentContentInfo, "interrupt end");
+          this._restartMediaSegmentDownloadingQueue(
+            currentContentInfo,
+            "interrupt end",
+            () => cnt !== downloadQueueCounter,
+          );
         }
       },
       { clearSignal: currentCanceller.signal },
     );
 
-    let queueVersion = 0;
     downloadQueue.onUpdate(
       (queue) => {
-        const version = ++queueVersion;
-        const hasNewerUpdate = () => version !== queueVersion;
+        const cnt = ++downloadQueueCounter;
+        const hasNewerUpdate = () => cnt !== downloadQueueCounter;
         const firstMedia = arrayFind(queue, ({ segment }) => !segment.isInit);
         this._handleMediaQueueUpdate(currentContentInfo, firstMedia, hasNewerUpdate);
         if (!hasNewerUpdate() && !currentCanceller.isUsed()) {
@@ -237,7 +246,10 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     }
 
     const currentSegmentRequest = currentContentInfo.mediaSegmentRequest;
+
     if (nextItem === undefined) {
+      // 1: Nothing wanted
+
       if (currentSegmentRequest === null) {
         // There's nothing to load but there's already no request pending.
         return;
@@ -248,41 +260,54 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       this._restartMediaSegmentDownloadingQueue(
         currentContentInfo,
         "media segment queue empty",
+        hasNewerUpdate,
       );
-      return;
     } else if (currentSegmentRequest === null) {
-      // There's no request although there are needed segments: start requests
+      // 2: Something wanted but no current request
+
       log.debug("SF", "Media segments now need to be requested. Starting queue.", {
         type: content.adaptation.type,
       });
       this._restartMediaSegmentDownloadingQueue(
         currentContentInfo,
         "media segment queue start",
+        hasNewerUpdate,
       );
       return;
-    } else {
-      if (currentSegmentRequest.segment.id !== nextItem.segment.id) {
-        // The most important request if for another segment, request it
-        log.debug("SF", "Next media segment changed, cancelling previous", {
-          type: content.adaptation.type,
-        });
-        this._restartMediaSegmentDownloadingQueue(
-          currentContentInfo,
-          "next media segment changed",
-        );
-        return;
-      }
-      if (currentSegmentRequest.priority !== nextItem.priority) {
-        // The priority of the most important request has changed, update it
-        log.debug("SF", "Priority of next media segment changed, updating", {
-          type: content.adaptation.type,
-          prevPriority: currentSegmentRequest.priority,
-          newPriority: nextItem.priority,
-        });
-        currentSegmentRequest.priority = nextItem.priority;
-        currentSegmentRequest.request.updatePriority(nextItem.priority);
-      }
+    } else if (currentSegmentRequest.segment.id !== nextItem.segment.id) {
+      // 3: Something wanted but has different segment request
+
+      log.debug("SF", "Next media segment changed, cancelling previous", {
+        type: content.adaptation.type,
+      });
+      this._restartMediaSegmentDownloadingQueue(
+        currentContentInfo,
+        "next media segment changed",
+        hasNewerUpdate,
+      );
       return;
+    } else if (currentSegmentRequest.canceller.isUsed()) {
+      // 4: Same segment wanted but request was in the middle of cancelation
+
+      log.debug("SF", "Wanted media segment request cancelling, restarting", {
+        type: content.adaptation.type,
+      });
+      this._restartMediaSegmentDownloadingQueue(
+        currentContentInfo,
+        "media segment queue segment re-start",
+        hasNewerUpdate,
+      );
+      return;
+    } else if (currentSegmentRequest.priority !== nextItem.priority) {
+      // 5: Same segment wanted but different priority
+
+      log.debug("SF", "Priority of next media segment changed, updating", {
+        type: content.adaptation.type,
+        prevPriority: currentSegmentRequest.priority,
+        newPriority: nextItem.priority,
+      });
+      currentSegmentRequest.priority = nextItem.priority;
+      currentSegmentRequest.request.updatePriority(nextItem.priority);
     }
   }
 
@@ -318,13 +343,17 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 
   /**
    * Internal logic performing media segment requests.
+   * @param {Object} contentInfo
    * @param {string | undefined} reason - Human-inspectable reason behind the
    * restart. Used for debugging matters, especially for debug log
    * inspection.
+   * @param {Function} hasNewerUpdate - Whether this operation was superseded
+   * by a newer wanted list.
    */
   private _restartMediaSegmentDownloadingQueue(
     contentInfo: ISegmentQueueContentInfo,
     reason: string | undefined,
+    hasNewerUpdate: () => boolean,
   ): void {
     if (isMediaSegmentFinishing(contentInfo)) {
       return;
@@ -332,6 +361,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     const previous = contentInfo.mediaSegmentRequest;
     if (previous !== null) {
       previous.canceller.cancel(reason ?? "SegmentQueue media restart");
+      if (hasNewerUpdate()) {
+        return;
+      }
       // A cancellation callback may have already started the next request.
       const current = contentInfo.mediaSegmentRequest;
       if (current !== null && current !== previous) {
