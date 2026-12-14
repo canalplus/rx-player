@@ -231,6 +231,119 @@ describe("SegmentQueue", () => {
       expect(nextSignal.isCancelled()).toBe(true);
       expect(queue.getRequestedMediaSegment()).toBeNull();
     });
+
+    it("does not emit events from an init request restarted while stopping", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const downloadQueue = queue.resetForContent(makeContent(), init, undefined);
+      // Init is requested before media, so media is cancelled first
+      downloadQueue.setValue([{ segment: init, priority: 1 }]);
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      const initCallbacks = captureRequestCallbacks(0);
+      const initSignal = mockCreateRequest.mock.calls[0][3];
+      const onEvent = vi.fn();
+      queue.addEventListener("requestRetry", onEvent);
+      queue.addEventListener("parsedInitSegment", onEvent);
+      queue.addEventListener("fullyLoadedSegment", onEvent);
+      queue.addEventListener("segmentRequestEnded", onEvent);
+
+      // As if cancelling media restarted init, served from the init cache
+      let initCancelledFirst: boolean | undefined;
+      mockCreateRequest.mock.calls[1][3].register(() => {
+        initCancelledFirst = initSignal.isCancelled();
+        initCallbacks.onRetry(new OtherError("PIPELINE_LOAD_ERROR", "network error"));
+        initCallbacks.onChunk(() => makeInitChunk(1000));
+        initCallbacks.onAllChunksReceived();
+        initCallbacks.beforeEnded();
+      });
+
+      queue.stop("stop content");
+
+      expect(initCancelledFirst).toBe(false);
+      expect(onEvent).not.toHaveBeenCalled();
+    });
+
+    it("does not report an error from an init request failing while stopping", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const downloadQueue = queue.resetForContent(makeContent(), init, undefined);
+      // Init is requested before media, so media is cancelled first
+      downloadQueue.setValue([{ segment: init, priority: 1 }]);
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      const initCallbacks = captureRequestCallbacks(0);
+      const onError = vi.fn();
+      queue.addEventListener("error", onError);
+
+      mockCreateRequest.mock.calls[1][3].register(() => {
+        initCallbacks.onError(new Error("init request failed"));
+      });
+
+      queue.stop("stop content");
+
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it("does not emit events from a media request restarted while stopping", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(
+        makeContent(),
+        makeInitSegment("init"),
+        undefined,
+      );
+      // Media is requested before init, so init is cancelled first
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      const mediaCallbacks = captureRequestCallbacks(0);
+      const mediaSignal = mockCreateRequest.mock.calls[0][3];
+      // With init metadata known, media chunks are parsed right away
+      captureRequestCallbacks(1).onChunk(() => makeInitChunk(1000));
+      const onEvent = vi.fn();
+      queue.addEventListener("requestRetry", onEvent);
+      queue.addEventListener("parsedMediaSegment", onEvent);
+      queue.addEventListener("fullyLoadedSegment", onEvent);
+      queue.addEventListener("segmentRequestEnded", onEvent);
+      queue.addEventListener("emptyQueue", onEvent);
+
+      let mediaCancelledFirst: boolean | undefined;
+      mockCreateRequest.mock.calls[1][3].register(() => {
+        mediaCancelledFirst = mediaSignal.isCancelled();
+        mediaCallbacks.onRetry(new OtherError("PIPELINE_LOAD_ERROR", "network error"));
+        mediaCallbacks.onChunk(() => makeMediaChunk());
+        mediaCallbacks.onAllChunksReceived();
+        mediaCallbacks.beforeEnded();
+      });
+
+      queue.stop("stop content");
+
+      expect(mediaCancelledFirst).toBe(false);
+      expect(onEvent).not.toHaveBeenCalled();
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not report an error from a media request failing while stopping", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(
+        makeContent(),
+        makeInitSegment("init"),
+        undefined,
+      );
+      // Media is requested before init, so init is cancelled first
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      const mediaCallbacks = captureRequestCallbacks(0);
+      const onError = vi.fn();
+      queue.addEventListener("error", onError);
+
+      mockCreateRequest.mock.calls[1][3].register(() => {
+        mediaCallbacks.onError(new Error("media request failed"));
+      });
+
+      queue.stop("stop content");
+
+      expect(onError).not.toHaveBeenCalled();
+    });
   });
 
   describe("resetForContent()", () => {
@@ -310,6 +423,119 @@ describe("SegmentQueue", () => {
       expect(mockCreateRequest.mock.calls[0][3].isCancelled()).toBe(true);
       expect(mockCreateRequest.mock.calls[1][3].isCancelled()).toBe(true);
       expect(requestedDuringCancel).toEqual([null, null, null, null]);
+    });
+
+    it("does not emit events from an init request restarted while resetting", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const downloadQueue = queue.resetForContent(makeContent(), init, undefined);
+      // Init is requested before media, so media is cancelled first
+      downloadQueue.setValue([{ segment: init, priority: 1 }]);
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      const initCallbacks = captureRequestCallbacks(0);
+      const initSignal = mockCreateRequest.mock.calls[0][3];
+      const onEvent = vi.fn();
+      queue.addEventListener("requestRetry", onEvent);
+      queue.addEventListener("parsedInitSegment", onEvent);
+      queue.addEventListener("fullyLoadedSegment", onEvent);
+      queue.addEventListener("segmentRequestEnded", onEvent);
+
+      // As if cancelling media restarted init, served from the init cache
+      let initCancelledFirst: boolean | undefined;
+      mockCreateRequest.mock.calls[1][3].register(() => {
+        initCancelledFirst = initSignal.isCancelled();
+        initCallbacks.onRetry(new OtherError("PIPELINE_LOAD_ERROR", "network error"));
+        initCallbacks.onChunk(() => makeInitChunk(1000));
+        initCallbacks.onAllChunksReceived();
+        initCallbacks.beforeEnded();
+      });
+
+      queue.resetForContent(makeContent(), null, undefined);
+
+      expect(initCancelledFirst).toBe(false);
+      expect(onEvent).not.toHaveBeenCalled();
+    });
+
+    it("does not report an error from an init request failing while resetting", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const downloadQueue = queue.resetForContent(makeContent(), init, undefined);
+      // Init is requested before media, so media is cancelled first
+      downloadQueue.setValue([{ segment: init, priority: 1 }]);
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      const initCallbacks = captureRequestCallbacks(0);
+      const onError = vi.fn();
+      queue.addEventListener("error", onError);
+
+      mockCreateRequest.mock.calls[1][3].register(() => {
+        initCallbacks.onError(new Error("init request failed"));
+      });
+
+      queue.resetForContent(makeContent(), null, undefined);
+
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it("does not emit events from a media request restarted while resetting", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(
+        makeContent(),
+        makeInitSegment("init"),
+        undefined,
+      );
+      // Media is requested before init, so init is cancelled first
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      const mediaCallbacks = captureRequestCallbacks(0);
+      const mediaSignal = mockCreateRequest.mock.calls[0][3];
+      // With init metadata known, media chunks are parsed right away
+      captureRequestCallbacks(1).onChunk(() => makeInitChunk(1000));
+      const onEvent = vi.fn();
+      queue.addEventListener("requestRetry", onEvent);
+      queue.addEventListener("parsedMediaSegment", onEvent);
+      queue.addEventListener("fullyLoadedSegment", onEvent);
+      queue.addEventListener("segmentRequestEnded", onEvent);
+      queue.addEventListener("emptyQueue", onEvent);
+
+      let mediaCancelledFirst: boolean | undefined;
+      mockCreateRequest.mock.calls[1][3].register(() => {
+        mediaCancelledFirst = mediaSignal.isCancelled();
+        mediaCallbacks.onRetry(new OtherError("PIPELINE_LOAD_ERROR", "network error"));
+        mediaCallbacks.onChunk(() => makeMediaChunk());
+        mediaCallbacks.onAllChunksReceived();
+        mediaCallbacks.beforeEnded();
+      });
+
+      queue.resetForContent(makeContent(), null, undefined);
+
+      expect(mediaCancelledFirst).toBe(false);
+      expect(onEvent).not.toHaveBeenCalled();
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not report an error from a media request failing while resetting", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(
+        makeContent(),
+        makeInitSegment("init"),
+        undefined,
+      );
+      // Media is requested before init, so init is cancelled first
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      const mediaCallbacks = captureRequestCallbacks(0);
+      const onError = vi.fn();
+      queue.addEventListener("error", onError);
+
+      mockCreateRequest.mock.calls[1][3].register(() => {
+        mediaCallbacks.onError(new Error("media request failed"));
+      });
+
+      queue.resetForContent(makeContent(), null, undefined);
+
+      expect(onError).not.toHaveBeenCalled();
     });
 
     it("returns a SharedReference with default empty value", () => {

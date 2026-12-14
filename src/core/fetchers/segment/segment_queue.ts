@@ -48,9 +48,7 @@ export interface IQueuedSegment {
   segment: ISegment;
 }
 
-/**
- * Class scheduling segment downloads as a FIFO queue.
- */
+/** Class scheduling segment downloads. */
 export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>> {
   /** Interface used to load segments. */
   private _segmentFetcher: IPrioritizedSegmentFetcher<T>;
@@ -399,6 +397,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         ({ segment }) => !segment.isInit,
       );
       const startingSegment = wantedSegments[firstMediaIndex];
+      // XXX TODO: Why checking null?
       if (currentCanceller !== null && currentCanceller.isUsed()) {
         contentInfo.mediaSegmentRequest = null;
         return;
@@ -433,6 +432,10 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       /** If `true`, no work remains for this segment, including parsing. */
       let isTaskComplete = false;
 
+      /** Returns `true` if this segment's work is over or should be cancelled. */
+      const isObsolete = (): boolean =>
+        isTaskComplete || canceller.isUsed() || currentCanceller.isUsed();
+
       canceller.signal.register(() => {
         const { mediaSegmentRequest, mediaAwaitingInit: awaitingInit } = contentInfo;
         if (mediaSegmentRequest !== null && mediaSegmentRequest.canceller === canceller) {
@@ -445,7 +448,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       });
 
       const stopQueueAndEmitError = (error: unknown, failureReason: string): void => {
-        if (isTaskComplete || canceller.isUsed()) {
+        if (isObsolete()) {
           return;
         }
         isTaskComplete = true;
@@ -497,6 +500,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
            * @param {Error} error
            */
           onRetry: (error: IPlayerError): void => {
+            if (isObsolete()) {
+              return;
+            }
             this.trigger("requestRetry", { segment, error });
           },
 
@@ -520,14 +526,14 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               initTimescale: number | undefined,
             ) => ISegmentParserParsedInitChunk<T> | ISegmentParserParsedMediaChunk<T>,
           ): void => {
-            if (isTaskComplete || canceller.isUsed()) {
+            if (isObsolete()) {
               return;
             }
             const initTimescale = initSegmentInfoRef.getValue();
             if (initTimescale !== undefined) {
               try {
                 const parsed = parse(initTimescale ?? undefined);
-                if (isTaskComplete || canceller.isUsed()) {
+                if (isObsolete()) {
                   return;
                 }
                 emitChunk(parsed);
@@ -543,12 +549,12 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                 (actualTimescale) => {
                   // Init can arrive from a cancellation callback, before the
                   // signal has finished removing these deferred listeners.
-                  if (isTaskComplete || canceller.isUsed()) {
+                  if (isObsolete()) {
                     return;
                   }
                   try {
                     const parsed = parse(actualTimescale ?? undefined);
-                    if (isTaskComplete || canceller.isUsed()) {
+                    if (isObsolete()) {
                       return;
                     }
                     emitChunk(parsed);
@@ -575,13 +581,13 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 
           /** Callback called after all chunks have been sent. */
           onAllChunksReceived: (): void => {
-            if (isTaskComplete) {
+            if (isObsolete()) {
               return;
             }
             // Runs synchronously if init metadata is already known.
             initSegmentInfoRef.waitUntilDefined(
               () => {
-                if (canceller.isUsed()) {
+                if (isObsolete()) {
                   return;
                 }
                 pendingRequest.finishedLoadingData = true;
@@ -596,7 +602,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
            * requests are scheduled. It is used to schedule the next segment.
            */
           beforeEnded: (): void => {
-            if (isTaskComplete || canceller.isUsed()) {
+            if (isObsolete()) {
               unlinkCanceller();
               return;
             }
@@ -619,7 +625,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               // parsing. Keep the link only until that work finishes.
               initSegmentInfoRef.waitUntilDefined(
                 () => {
-                  if (canceller.isUsed()) {
+                  if (isObsolete()) {
                     return;
                   }
                   contentInfo.mediaAwaitingInit = null;
@@ -678,8 +684,12 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     /** If `true` , the current task has either errored or finished. */
     let hasEnded = false;
 
+    /** Returns `true` if this init request ended or should be cancelled. */
+    const isObsolete = (): boolean =>
+      hasEnded || canceller.isUsed() || contentInfo.currentCanceller.isUsed();
+
     const stopQueueAndEmitError = (error: unknown, failureReason: string): void => {
-      if (hasEnded || canceller.isUsed()) {
+      if (isObsolete()) {
         return;
       }
       hasEnded = true;
@@ -696,6 +706,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           stopQueueAndEmitError(error, "request err");
         },
         onRetry: (err: IPlayerError): void => {
+          if (isObsolete()) {
+            return;
+          }
           this.trigger("requestRetry", { segment: initSegment, error: err });
         },
         onInterrupted: () => {
@@ -705,7 +718,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         },
         beforeEnded: () => {
           unlinkCanceller();
-          if (hasEnded || canceller.isUsed()) {
+          if (isObsolete()) {
             return;
           }
           if (contentInfo.initSegmentRequest !== pendingRequest) {
@@ -728,12 +741,12 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           this.trigger("segmentRequestEnded", initSegment);
         },
         onChunk: (parse): void => {
-          if (hasEnded || canceller.isUsed()) {
+          if (isObsolete()) {
             return;
           }
           try {
             const parsed = parse(undefined);
-            if (hasEnded || canceller.isUsed()) {
+            if (isObsolete()) {
               return;
             }
             assert(parsed.segmentType === "init", "Should have loaded an init segment.");
@@ -749,7 +762,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           }
         },
         onAllChunksReceived: (): void => {
-          if (!hasEnded && !canceller.isUsed()) {
+          if (!isObsolete()) {
             pendingRequest.finishedLoadingData = true;
             this.trigger("fullyLoadedSegment", initSegment);
           }
