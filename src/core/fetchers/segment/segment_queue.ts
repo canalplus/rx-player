@@ -159,7 +159,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       currentCanceller,
       initSegmentRequest: null,
       mediaSegmentRequest: null,
-      mediaSegmentsAwaitingInitMetadata: new Set<string>(),
+      mediaAwaitingInit: null,
     };
     this._currentContentInfo = currentContentInfo;
 
@@ -175,109 +175,18 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       { clearSignal: currentCanceller.signal },
     );
 
-    // Listen for asked media segments
+    let queueVersion = 0;
     downloadQueue.onUpdate(
       (queue) => {
-        const { segmentQueue } = queue;
-
-        if (
-          segmentQueue.length > 0 &&
-          currentContentInfo.mediaSegmentsAwaitingInitMetadata.has(
-            segmentQueue[0].segment.id,
-          )
-        ) {
-          // The most needed segment is still the same one, and there's no need to
-          // update its priority as the request already ended, just quit.
-          return;
-        }
-
-        const currentSegmentRequest = currentContentInfo.mediaSegmentRequest;
-        if (segmentQueue.length === 0) {
-          if (currentSegmentRequest === null) {
-            // There's nothing to load but there's already no request pending.
-            return;
-          }
-          log.debug("SF", "no more media segment to request. Cancelling queue.", {
-            type: content.adaptation.type,
-          });
-          this._restartMediaSegmentDownloadingQueue(
-            currentContentInfo,
-            "media segment queue empty",
-          );
-          return;
-        } else if (currentSegmentRequest === null) {
-          // There's no request although there are needed segments: start requests
-          log.debug("SF", "Media segments now need to be requested. Starting queue.", {
-            type: content.adaptation.type,
-            queueLength: segmentQueue.length,
-          });
-          this._restartMediaSegmentDownloadingQueue(
-            currentContentInfo,
-            "media segment queue start",
-          );
-          return;
-        } else {
-          const nextItem = segmentQueue[0];
-          if (currentSegmentRequest.segment.id !== nextItem.segment.id) {
-            // The most important request if for another segment, request it
-            log.debug("SF", "Next media segment changed, cancelling previous", {
-              type: content.adaptation.type,
-            });
-            this._restartMediaSegmentDownloadingQueue(
-              currentContentInfo,
-              "next media segment changed",
-            );
-            return;
-          }
-          if (currentSegmentRequest.priority !== nextItem.priority) {
-            // The priority of the most important request has changed, update it
-            log.debug("SF", "Priority of next media segment changed, updating", {
-              type: content.adaptation.type,
-              prevPriority: currentSegmentRequest.priority,
-              newPriority: nextItem.priority,
-            });
-            currentSegmentRequest.priority = nextItem.priority;
-            this._segmentFetcher.updatePriority(
-              currentSegmentRequest.request,
-              nextItem.priority,
-            );
-          }
-          return;
+        const version = ++queueVersion;
+        const hasNewerUpdate = () => version !== queueVersion;
+        this._handleMediaQueueUpdate(currentContentInfo, queue, hasNewerUpdate);
+        if (!hasNewerUpdate() && !currentCanceller.isUsed()) {
+          this._handleInitQueueUpdate(currentContentInfo, queue);
         }
       },
       { emitCurrentValue: true, clearSignal: currentCanceller.signal },
     );
-
-    // Listen for asked init segment
-    downloadQueue.onUpdate(
-      (next) => {
-        const initSegmentRequest = currentContentInfo.initSegmentRequest;
-        if (next.initSegment !== null && initSegmentRequest !== null) {
-          if (next.initSegment.priority !== initSegmentRequest.priority) {
-            initSegmentRequest.priority = next.initSegment.priority;
-            this._segmentFetcher.updatePriority(
-              initSegmentRequest.request,
-              next.initSegment.priority,
-            );
-          }
-          return;
-        } else if (next.initSegment?.segment.id === initSegmentRequest?.segment.id) {
-          return;
-        }
-        if (next.initSegment === null) {
-          log.debug("SF", "no more init segment to request. Cancelling queue.", {
-            type: content.adaptation.type,
-          });
-        }
-        this._restartInitSegmentDownloadingQueue(
-          currentContentInfo,
-          next.initSegment,
-          "init segment queue empty",
-        );
-      },
-      { emitCurrentValue: true, clearSignal: currentCanceller.signal },
-    );
-
     return downloadQueue;
   }
 
@@ -292,6 +201,122 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
   public stop(reason: string | undefined) {
     this._currentContentInfo?.currentCanceller.cancel(reason ?? "SegmentQueue stop");
     this._currentContentInfo = null;
+  }
+
+  private _handleMediaQueueUpdate(
+    currentContentInfo: ISegmentQueueContentInfo,
+    queue: ISegmentQueueItem,
+    hasNewerUpdate: () => boolean,
+  ): void {
+    const { content, currentCanceller, mediaAwaitingInit } = currentContentInfo;
+    const { segmentQueue } = queue;
+
+    if (mediaAwaitingInit !== null) {
+      if (mediaAwaitingInit.id === segmentQueue[0]?.segment.id) {
+        // This is an invariant check: if the now most wanted segment is already
+        // loaded and waiting, we don't want any media request
+        if (currentContentInfo.mediaSegmentRequest !== null) {
+          currentContentInfo.mediaSegmentRequest.canceller.cancel(
+            "Segment request not needed anymore",
+          );
+        }
+        return;
+      } else {
+        currentContentInfo.mediaAwaitingInit = null;
+        mediaAwaitingInit.canceller.cancel("media segment no longer wanted");
+
+        if (hasNewerUpdate() || currentCanceller.isUsed()) {
+          return;
+        }
+        if (segmentQueue.length === 0) {
+          this.trigger("emptyQueue", null);
+          return;
+        }
+      }
+    }
+
+    const currentSegmentRequest = currentContentInfo.mediaSegmentRequest;
+    if (segmentQueue.length === 0) {
+      if (currentSegmentRequest === null) {
+        // There's nothing to load but there's already no request pending.
+        return;
+      }
+      log.debug("SF", "no more media segment to request. Cancelling queue.", {
+        type: content.adaptation.type,
+      });
+      this._restartMediaSegmentDownloadingQueue(
+        currentContentInfo,
+        "media segment queue empty",
+      );
+      return;
+    } else if (currentSegmentRequest === null) {
+      // There's no request although there are needed segments: start requests
+      log.debug("SF", "Media segments now need to be requested. Starting queue.", {
+        type: content.adaptation.type,
+        queueLength: segmentQueue.length,
+      });
+      this._restartMediaSegmentDownloadingQueue(
+        currentContentInfo,
+        "media segment queue start",
+      );
+      return;
+    } else {
+      const nextItem = segmentQueue[0];
+      if (currentSegmentRequest.segment.id !== nextItem.segment.id) {
+        // The most important request if for another segment, request it
+        log.debug("SF", "Next media segment changed, cancelling previous", {
+          type: content.adaptation.type,
+        });
+        this._restartMediaSegmentDownloadingQueue(
+          currentContentInfo,
+          "next media segment changed",
+        );
+        return;
+      }
+      if (currentSegmentRequest.priority !== nextItem.priority) {
+        // The priority of the most important request has changed, update it
+        log.debug("SF", "Priority of next media segment changed, updating", {
+          type: content.adaptation.type,
+          prevPriority: currentSegmentRequest.priority,
+          newPriority: nextItem.priority,
+        });
+        currentSegmentRequest.priority = nextItem.priority;
+        this._segmentFetcher.updatePriority(
+          currentSegmentRequest.request,
+          nextItem.priority,
+        );
+      }
+      return;
+    }
+  }
+
+  private _handleInitQueueUpdate(
+    currentContentInfo: ISegmentQueueContentInfo,
+    next: ISegmentQueueItem,
+  ): void {
+    const { content, initSegmentRequest } = currentContentInfo;
+    if (next.initSegment !== null && initSegmentRequest !== null) {
+      if (next.initSegment.priority !== initSegmentRequest.priority) {
+        initSegmentRequest.priority = next.initSegment.priority;
+        this._segmentFetcher.updatePriority(
+          initSegmentRequest.request,
+          next.initSegment.priority,
+        );
+      }
+      return;
+    } else if (next.initSegment?.segment.id === initSegmentRequest?.segment.id) {
+      return;
+    }
+    if (next.initSegment === null) {
+      log.debug("SF", "no more init segment to request. Cancelling queue.", {
+        type: content.adaptation.type,
+      });
+    }
+    this._restartInitSegmentDownloadingQueue(
+      currentContentInfo,
+      next.initSegment,
+      "init segment queue empty",
+    );
   }
 
   /**
@@ -328,7 +353,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         this.trigger("emptyQueue", null);
         return;
       }
-      if (contentInfo.mediaSegmentsAwaitingInitMetadata.has(startingSegment.segment.id)) {
+      if (contentInfo.mediaAwaitingInit?.id === startingSegment.segment.id) {
         return;
       }
       const canceller = new TaskCanceller(
@@ -358,7 +383,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         if (contentInfo.mediaSegmentRequest?.canceller === canceller) {
           contentInfo.mediaSegmentRequest = null;
         }
-        contentInfo.mediaSegmentsAwaitingInitMetadata.delete(segment.id);
+        if (contentInfo.mediaAwaitingInit?.canceller === canceller) {
+          contentInfo.mediaAwaitingInit = null;
+        }
         isTaskComplete = true;
         isWaitingOnInitSegment = false;
       });
@@ -465,7 +492,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               // XXX TODO: Still makes sense to "segregate"?
               initSegmentInfoRef.waitUntilDefined(
                 (actualTimescale) => {
-                  if (isTaskComplete) {
+                  // Init can arrive from a cancellation callback, before the
+                  // signal has finished removing these deferred listeners.
+                  if (isTaskComplete || canceller.isUsed()) {
                     return;
                   }
                   try {
@@ -503,6 +532,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             } else {
               initSegmentInfoRef.waitUntilDefined(
                 () => {
+                  if (canceller.isUsed()) {
+                    return;
+                  }
                   isWaitingOnInitSegment = false;
                   this.trigger("fullyLoadedSegment", segment);
                 },
@@ -525,12 +557,15 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             }
 
             if (isWaitingOnInitSegment) {
-              contentInfo.mediaSegmentsAwaitingInitMetadata.add(segment.id);
+              contentInfo.mediaAwaitingInit = { id: segment.id, canceller };
               // The download is over, but stop/reset must still cancel deferred
               // parsing. Keep the link only until that work finishes.
               initSegmentInfoRef.waitUntilDefined(
                 () => {
-                  contentInfo.mediaSegmentsAwaitingInitMetadata.delete(segment.id);
+                  if (canceller.isUsed()) {
+                    return;
+                  }
+                  contentInfo.mediaAwaitingInit = null;
                   unlinkCanceller();
                   continueToNextSegment();
                 },
@@ -841,8 +876,8 @@ interface ISegmentQueueContentInfo {
   initSegmentInfoRef: SharedReference<number | undefined | null>;
 
   /**
-   * Downloaded media segments that still need init metadata to finish parsing.
-   * Other media segments can be requested while these wait.
+   * Downloaded media retained for the current head until init metadata arrives.
+   * Stays set through deferred parsing to avoid requesting the same head again.
    */
-  mediaSegmentsAwaitingInitMetadata: Set<string>;
+  mediaAwaitingInit: { id: string; canceller: TaskCanceller } | null;
 }
