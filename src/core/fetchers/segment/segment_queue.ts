@@ -771,6 +771,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               "parsedInitSegment",
               objectAssign({}, parsed, { segment: initSegment }),
             );
+            if (isObsolete()) {
+              return;
+            }
             if (parsed.segmentType === "init") {
               initSegmentInfoRef.setValue(parsed.initTimescale ?? null);
             }
