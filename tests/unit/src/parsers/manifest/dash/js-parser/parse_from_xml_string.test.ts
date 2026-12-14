@@ -70,6 +70,103 @@ describe("parseFromString", () => {
     expect(index?.isInitialized()).toBe(testCase.indexRange === undefined);
   });
 
+  for (const addressingLevel of ["Representation", "AdaptationSet"]) {
+    it.each([
+      { periodStart: 0, presentationTimeOffset: 0 },
+      { periodStart: 10, presentationTimeOffset: 90000 },
+    ])(
+      `represents a whole file as one media segment at ${addressingLevel} level (Period start: $periodStart, PTO: $presentationTimeOffset)`,
+      ({ periodStart, presentationTimeOffset }) => {
+        const segmentBase = `<SegmentBase timescale="1000"
+          presentationTimeOffset="${presentationTimeOffset}"/>`;
+        const xml = `<MPD type="static" mediaPresentationDuration="PT${periodStart + 4}S">
+          <Period start="PT${periodStart}S" duration="PT4S">
+            <AdaptationSet mimeType="video/mp4">
+              ${addressingLevel === "AdaptationSet" ? segmentBase : ""}
+              <Representation id="video" bandwidth="1000000" codecs="avc1.4D401E">
+                <BaseURL>media.mp4</BaseURL>
+                ${addressingLevel === "Representation" ? segmentBase : ""}
+              </Representation>
+            </AdaptationSet>
+          </Period>
+        </MPD>`;
+        const result = parseFromString(xml, { unsafelyBaseOnPreviousManifest: null });
+        if (result.type !== "done") {
+          throw new Error("Unexpected external resource request");
+        }
+        const index =
+          result.value.parsed.periods[0].adaptations.video?.[0].representations[0].index;
+        expect(index?.getInitSegment()).toBeNull();
+        expect(index?.isInitialized()).toBe(true);
+        const segments = index?.getSegments(periodStart, 4);
+        expect(segments).toHaveLength(1);
+        expect(segments?.[0]).toMatchObject({
+          isInit: false,
+          url: null,
+          range: undefined,
+          time: periodStart,
+          end: periodStart + 4,
+          duration: 4,
+          complete: true,
+        });
+        expect(segments?.[0].timestampOffset).toBeCloseTo(
+          periodStart - presentationTimeOffset / 1000,
+        );
+        expect(index?.getSegments(periodStart + 2, 1)).toEqual(segments);
+        expect(index?.getSegments(periodStart + 4, 1)).toEqual([]);
+        expect(index?.getFirstAvailablePosition()).toBe(periodStart);
+        expect(index?.getLastAvailablePosition()).toBe(periodStart + 4);
+        expect(index?.getEnd()).toBe(periodStart + 4);
+        expect(index?.isStillAwaitingFutureSegments()).toBe(false);
+      },
+    );
+  }
+
+  it("keeps the end unknown for a whole file without a Period duration", () => {
+    const result = parseFromString(
+      `<MPD type="static"><Period>
+        <AdaptationSet mimeType="video/mp4">
+          <Representation id="video" bandwidth="1000000">
+            <BaseURL>media.mp4</BaseURL><SegmentBase/>
+          </Representation>
+        </AdaptationSet>
+      </Period></MPD>`,
+      { unsafelyBaseOnPreviousManifest: null },
+    );
+    if (result.type !== "done") {
+      throw new Error("Unexpected external resource request");
+    }
+    const index =
+      result.value.parsed.periods[0].adaptations.video?.[0].representations[0].index;
+    expect(index?.getInitSegment()).toBeNull();
+    expect(index?.isInitialized()).toBe(true);
+    expect(index?.getSegments(0, 4)).toHaveLength(1);
+    expect(index?.getLastAvailablePosition()).toBeUndefined();
+    expect(index?.getEnd()).toBeUndefined();
+  });
+
+  it("keeps an explicit initialization without an index range", () => {
+    const result = parseFromString(
+      `<MPD type="static" mediaPresentationDuration="PT4S"><Period>
+        <AdaptationSet mimeType="video/mp4">
+          <Representation id="video" bandwidth="1000000">
+            <BaseURL>media.mp4</BaseURL>
+            <SegmentBase><Initialization range="0-636"/></SegmentBase>
+          </Representation>
+        </AdaptationSet>
+      </Period></MPD>`,
+      { unsafelyBaseOnPreviousManifest: null },
+    );
+    if (result.type !== "done") {
+      throw new Error("Unexpected external resource request");
+    }
+    const index =
+      result.value.parsed.periods[0].adaptations.video?.[0].representations[0].index;
+    expect(index?.getInitSegment()).toMatchObject({ isInit: true, range: [0, 636] });
+    expect(index?.isInitialized()).toBe(false);
+    expect(index?.getSegments(0, 4)).toEqual([]);
+  });
+
   it.each([
     { availabilityTimeOffset: -15.559, expectedTip: 84, expectedStart: 74 },
     { availabilityTimeOffset: 0, expectedTip: 100, expectedStart: 90 },
