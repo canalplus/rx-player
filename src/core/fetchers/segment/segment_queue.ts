@@ -459,16 +459,16 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               initTimescale: number | undefined,
             ) => ISegmentParserParsedInitChunk<T> | ISegmentParserParsedMediaChunk<T>,
           ): void => {
+            if (isTaskComplete || canceller.isUsed()) {
+              return;
+            }
             const initTimescale = initSegmentInfoRef.getValue();
             if (initTimescale !== undefined) {
-              // we loaded the corresponding init segment
-
-              // XXX TODO: Shouldn't we just exit early with `isTaskComplete` in any case?
-              if (isTaskComplete) {
-                return;
-              }
               try {
                 const parsed = parse(initTimescale ?? undefined);
+                if (isTaskComplete || canceller.isUsed()) {
+                  return;
+                }
                 emitChunk(parsed);
               } catch (error) {
                 // XXX TODO: This condition is complex... Is it needed here?
@@ -482,7 +482,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                   stopQueueAndEmitError(error, "SegmentQueue media processing failure");
                 }
               }
-            } else if (!isTaskComplete) {
+            } else {
               isWaitingOnInitSegment = true;
 
               // We could also technically call `waitUntilDefined` in both cases,
@@ -499,6 +499,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                   }
                   try {
                     const parsed = parse(actualTimescale ?? undefined);
+                    if (isTaskComplete || canceller.isUsed()) {
+                      return;
+                    }
                     emitChunk(parsed);
                   } catch (error) {
                     // XXX TODO: This condition is complex... Is it needed here?
@@ -674,6 +677,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           }
           try {
             const parsed = parse(undefined);
+            if (hasEnded || canceller.isUsed()) {
+              return;
+            }
             assert(parsed.segmentType === "init", "Should have loaded an init segment.");
             this.trigger("parsedInitSegment", objectAssign({}, parsed, { segment }));
             if (parsed.segmentType === "init") {

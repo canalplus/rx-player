@@ -1114,6 +1114,41 @@ describe("SegmentQueue", () => {
     expect(signal.isCancelled()).toBe(true);
   });
 
+  it.each(["init", "media", "deferred media"] as const)(
+    "does not emit an old %s chunk when parsing resets the queue",
+    (kind) => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const isInit = kind === "init";
+      const wanted = queue.resetForContent(makeContent(), kind !== "media", undefined);
+      wanted.setValue({
+        initSegment:
+          kind === "media" ? null : { segment: makeInitSegment("init"), priority: 0 },
+        segmentQueue: isInit ? [] : [{ segment: makeMediaSegment("media"), priority: 1 }],
+      });
+
+      const onParsed = vi.fn();
+      const parse = vi.fn(() => {
+        queue.resetForContent(makeContent(), false, undefined);
+        queue.addEventListener(
+          isInit ? "parsedInitSegment" : "parsedMediaSegment",
+          onParsed,
+        );
+        return isInit ? makeInitChunk(90000) : makeMediaChunk();
+      });
+      const callbacks = captureRequestCallbacks(0);
+      callbacks.onChunk(parse);
+      if (kind === "deferred media") {
+        expect(parse).not.toHaveBeenCalled();
+        callbacks.onAllChunksReceived();
+        callbacks.beforeEnded();
+        captureRequestCallbacks(1).onChunk(() => makeInitChunk(90000));
+      }
+
+      expect(parse).toHaveBeenCalledTimes(1);
+      expect(onParsed).not.toHaveBeenCalled();
+    },
+  );
+
   it("ignores a deferred parse error of a media segment no longer needed", () => {
     const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
     const downloadQueue = queue.resetForContent(makeContent(), true, undefined);
