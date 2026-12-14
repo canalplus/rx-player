@@ -798,27 +798,16 @@ export interface IRequestRetryPayload {
  */
 export interface ISegmentQueueItem {
   /**
-   * A potential initialization segment that needs to be loaded and parsed.
-   * It will generally be requested in parralel of the first media segments.
-   *
-   * If the `SegmentQueue`'s `hasInitSegment` constructor option has been
-   * set to `true`, no media segment will be parsed before the initialization
-   * segment has been loaded and parsed.
+   * Init segment to request. If `hasInitSegment` was set to `true` in
+   * `resetForContent`, init is required to receive media segments.
+   * Keep it queued until its `segmentRequestEnded` event.
    */
   initSegment: IQueuedSegment | null;
 
   /**
-   * The queue of media segments currently needed for download.
-   *
-   * Those will be loaded from the first element in that queue to the last
-   * element in it.
-   *
-   * Note that any media segments in the segment queue will only be parsed once
-   * either of these is true:
-   *   - An initialization segment has been loaded and parsed by this
-   *     `SegmentQueue` instance.
-   *   - The `SegmentQueue`'s `hasInitSegment` constructor option has been
-   *     set to `false`.
+   * Queue of media segments to request.
+   * Updating this queue can cancel a request in progress if its segment is
+   * no longer needed or another segment is needed first.
    */
   segmentQueue: IQueuedSegment[];
 }
