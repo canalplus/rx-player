@@ -26,13 +26,10 @@ it("waits for the only pending init request to end before non-urgent termination
     shouldRefreshManifest: false,
     imminentDiscontinuity: null,
   });
-  const createRequest = vi.fn<IPrioritizedSegmentFetcher<unknown>["createRequest"]>(
-    () => new Promise(noop),
+  const prepareRequest = vi.fn<IPrioritizedSegmentFetcher<unknown>["prepareRequest"]>(
+    () => ({ start: noop, updatePriority: noop }),
   );
-  const segmentQueue = new SegmentQueue(
-    { createRequest, updatePriority: vi.fn() },
-    new SharedReference(false),
-  );
+  const segmentQueue = new SegmentQueue({ prepareRequest }, new SharedReference(false));
   const init = { id: "init", isInit: true };
   let initialized = false;
   const content = {
@@ -91,7 +88,7 @@ it("waits for the only pending init request to end before non-urgent termination
   expect(segmentQueue.getRequestedInitSegment()).toBe(init);
   expect(segmentQueue.getRequestedMediaSegment()).toBeNull();
   terminate.setValue({ urgent: false, reason: "switch" });
-  const [, , request, signal] = createRequest.mock.calls[0];
+  const [, , request, signal] = prepareRequest.mock.calls[0];
   request.onChunk(() => ({
     segmentType: "init",
     initializationData: null,
@@ -110,5 +107,5 @@ it("waits for the only pending init request to end before non-urgent termination
   expect(terminating).toHaveBeenCalledOnce();
   bufferGoal.setValue(30);
   expect(terminating).toHaveBeenCalledOnce();
-  expect(createRequest).toHaveBeenCalledOnce();
+  expect(prepareRequest).toHaveBeenCalledOnce();
 });

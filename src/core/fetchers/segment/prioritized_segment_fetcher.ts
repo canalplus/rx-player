@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import log from "../../../log.ts";
 import type { CancellationSignal } from "../../../utils/task_canceller.ts";
 import type {
   ISegmentFetcher,
@@ -38,74 +37,60 @@ export default function applyPrioritizerToSegmentFetcher<TSegmentDataType>(
   prioritizer: TaskPrioritizer<void>,
   fetcher: ISegmentFetcher<TSegmentDataType>,
 ): IPrioritizedSegmentFetcher<TSegmentDataType> {
-  /**
-   * Map Promises returned by the `createRequest` method into the actual tasks
-   * used by the `TaskPrioritizer`, allowing to update task priorities just by
-   * using the Promise.
-   */
-  const taskHandlers = new WeakMap<Promise<void>, ITaskFn<void>>();
-
   return {
-    /**
-     * Create a Segment request with a given priority.
-     * @param {Object} content - content to request
-     * @param {Number} priority - priority at which the content should be requested.
-     * Lower number == higher priority.
-     * @param {Object} callbacks
-     * @param {Object} cancelSignal
-     * @returns {Promise}
-     */
-    createRequest(
-      content: ISegmentLoaderContent,
-      priority: number,
-      callbacks: IPrioritizedSegmentFetcherCallbacks<TSegmentDataType>,
-      cancelSignal: CancellationSignal,
-    ): Promise<void> {
-      const givenTask = (innerCancelSignal: CancellationSignal) => {
-        // TODO: If priority changes interrupt and restart this task after
-        // onAllChunksReceived but before the scheduler sees the result,
-        // the same segment can be downloaded again.
-        // We could avoid the second download in that particular case as we've
-        // only probably cheap synchronous things to do.
-        // This is an harder-to-maintain optimization though.
-        return fetcher(content, callbacks, innerCancelSignal);
+    prepareRequest(content, initialPriority, callbacks, cancelSignal) {
+      // TODO: If priority changes interrupt and restart this task after
+      // onAllChunksReceived but before the scheduler sees the result,
+      // the same segment can be downloaded again.
+      // We could avoid the second download in that particular case as we've
+      // only probably cheap synchronous things to do.
+      // This is an harder-to-maintain optimization though.
+      const task: ITaskFn<void> = (signal) => fetcher(content, callbacks, signal);
+      let priority = initialPriority;
+      let started = false;
+      return {
+        start() {
+          if (started) {
+            return;
+          }
+          started = true;
+          prioritizer
+            .create(task, priority, callbacks, cancelSignal)
+            .catch(callbacks.onError);
+        },
+        updatePriority(newPriority) {
+          priority = newPriority;
+          if (started && !cancelSignal.isCancelled()) {
+            prioritizer.updatePriority(task, newPriority);
+          }
+        },
       };
-      const ret = prioritizer.create(givenTask, priority, callbacks, cancelSignal);
-      taskHandlers.set(ret, givenTask);
-      return ret;
-    },
-
-    /**
-     * Update the priority of a pending request, created through
-     * `createRequest`.
-     * @param {Promise} task - The Promise returned by `createRequest`.
-     * @param {Number} priority - The new priority value.
-     */
-    updatePriority(task: Promise<void>, priority: number): void {
-      const correspondingTask = taskHandlers.get(task);
-      if (correspondingTask === undefined) {
-        log.warn("SF", "Cannot update the priority of a request: task not found.");
-        return;
-      }
-      prioritizer.updatePriority(correspondingTask, priority);
     },
   };
 }
 
 /** Oject returned by `applyPrioritizerToSegmentFetcher`. */
 export interface IPrioritizedSegmentFetcher<TSegmentDataType> {
-  /** Create a new request for a segment with a given priority. */
-  createRequest: (
+  /** Prepare a request without starting it yet. */
+  prepareRequest: (
     content: ISegmentLoaderContent,
     priority: number,
     callbacks: IPrioritizedSegmentFetcherCallbacks<TSegmentDataType>,
     cancellationSignal: CancellationSignal,
-  ) => Promise<void>;
+  ) => IPreparedSegmentRequest;
+}
 
-  /** Update priority of a request created through `createRequest`. */
-  updatePriority: (task: Promise<void>, priority: number) => void;
+export interface IPreparedSegmentRequest {
+  /** Start request if not already started. May invoke event callbacks synchronously. */
+  start(): void;
+  /** Change the request priority. */
+  updatePriority(priority: number): void;
 }
 
 /** Callbacks awaited by `applyPrioritizerToSegmentFetcher`. */
 export type IPrioritizedSegmentFetcherCallbacks<TSegmentDataType> =
-  ISegmentFetcherCallbacks<TSegmentDataType> & ITaskPrioritizerCallbacks;
+  ISegmentFetcherCallbacks<TSegmentDataType> &
+    ITaskPrioritizerCallbacks & {
+      /** Called if the scheduled request rejects, including on cancellation. */
+      onError: (error: unknown) => void;
+    };
