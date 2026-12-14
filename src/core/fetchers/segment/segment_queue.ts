@@ -480,11 +480,19 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         }
       };
 
+      /**
+       * `true` while emitting an event for this segment. Fetcher callbacks
+       * called from its listeners may emit events out of order.
+       */
+      let isEmitting = false;
+
       const emitChunk = (
         parsed: ISegmentParserParsedInitChunk<T> | ISegmentParserParsedMediaChunk<T>,
       ): void => {
         assert(parsed.segmentType === "media", "Should have loaded a media segment.");
+        isEmitting = true;
         this.trigger("parsedMediaSegment", objectAssign({}, parsed, { segment }));
+        isEmitting = false;
       };
 
       const continueToNextSegment = (): void => {
@@ -554,6 +562,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             if (isObsolete()) {
               return;
             }
+            if (isEmitting) {
+              log.warn("SF", "Reentrant onChunk, events may be out of order");
+            }
             const initTimescale = initSegmentInfoRef.getValue();
             if (initTimescale !== undefined) {
               try {
@@ -593,6 +604,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             if (isObsolete()) {
               return;
             }
+            if (isEmitting) {
+              log.warn("SF", "Reentrant onAllChunksReceived, events may be out of order");
+            }
             // Runs synchronously if init metadata is already known.
             initSegmentInfoRef.waitUntilDefined(
               () => {
@@ -600,7 +614,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                   return;
                 }
                 pendingRequest.fullyLoadedSegmentEmitted = true;
+                isEmitting = true;
                 this.trigger("fullyLoadedSegment", segment);
+                isEmitting = false;
               },
               { clearSignal: canceller.signal },
             );
