@@ -251,6 +251,67 @@ describe("SegmentQueue", () => {
       expect(() => downloadQueue1.setValue([])).not.toThrow();
     });
 
+    it("keeps content installed by a cancellation callback during reset", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const firstSegment = makeMediaSegment("A");
+      const nextSegment = makeMediaSegment("B");
+      downloadQueue.setValue([{ segment: firstSegment, priority: 1 }]);
+      const firstSignal = mockCreateRequest.mock.calls[0][3];
+      firstSignal.register(() => {
+        const nextQueue = queue.resetForContent(makeContent(), null, undefined);
+        nextQueue.setValue([{ segment: nextSegment, priority: 1 }]);
+      });
+
+      // The nested call is the latest one: this one is superseded.
+      const supersededQueue = queue.resetForContent(makeContent(), null, undefined);
+
+      expect(firstSignal.isCancelled()).toBe(true);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      const nextSignal = mockCreateRequest.mock.calls[1][3];
+      expect(nextSignal.isCancelled()).toBe(false);
+      expect(queue.getRequestedMediaSegment()).toBe(nextSegment);
+
+      // NOTE: Doing this in dev build might trigger console.error calls, we
+      // mute it in case
+      vi.spyOn(console, "error").mockImplementation(noop);
+
+      // The superseded reference is already finished
+      supersededQueue.setValue([{ segment: makeMediaSegment("C"), priority: 1 }]);
+      expect(supersededQueue.getValue()).toEqual([]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      expect(queue.getRequestedMediaSegment()).toBe(nextSegment);
+
+      queue.stop("stop replacement content");
+
+      expect(nextSignal.isCancelled()).toBe(true);
+      expect(queue.getRequestedMediaSegment()).toBeNull();
+    });
+
+    it("does not expose the previous content's requests while resetting", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const downloadQueue = queue.resetForContent(makeContent(), init, undefined);
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+
+      const requestedDuringCancel: unknown[] = [];
+      for (const call of mockCreateRequest.mock.calls) {
+        call[3].register(() => {
+          requestedDuringCancel.push(
+            queue.getRequestedMediaSegment(),
+            queue.getRequestedInitSegment(),
+          );
+        });
+      }
+
+      queue.resetForContent(makeContent(), init, undefined);
+
+      expect(mockCreateRequest.mock.calls[0][3].isCancelled()).toBe(true);
+      expect(mockCreateRequest.mock.calls[1][3].isCancelled()).toBe(true);
+      expect(requestedDuringCancel).toEqual([null, null, null, null]);
+    });
+
     it("returns a SharedReference with default empty value", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const ref = queue.resetForContent(makeContent(), null, undefined);

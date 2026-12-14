@@ -139,7 +139,16 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     initSegment: ISegment | null,
     reason: string | undefined,
   ): SharedReference<IQueuedSegment[]> {
-    this._currentContentInfo?.currentCanceller.cancel(reason ?? "SegmentQueue reset");
+    const previousContentInfo = this._currentContentInfo;
+    this._currentContentInfo = null;
+    previousContentInfo?.currentCanceller.cancel(reason ?? "SegmentQueue reset");
+    if (this._currentContentInfo !== null) {
+      // A cancellation callback called `resetForContent` again. That later
+      // call wins: this one is superseded right away.
+      const supersededQueue = new SharedReference<IQueuedSegment[]>([]);
+      supersededQueue.finish();
+      return supersededQueue;
+    }
     const downloadQueue = new SharedReference<IQueuedSegment[]>([]);
     const currentCanceller = new TaskCanceller("SegmentQueue " + content.adaptation.type);
     currentCanceller.signal.register(() => {
@@ -207,6 +216,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * inspection.
    */
   public stop(reason: string | undefined) {
+    // TODO: Called from a cancellation callback of `resetForContent`, this
+    // doesn't prevent that `resetForContent` call from then installing its
+    // content. Should it?
     const contentInfo = this._currentContentInfo;
     this._currentContentInfo = null;
     contentInfo?.currentCanceller.cancel(reason ?? "SegmentQueue stop");
@@ -222,7 +234,10 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       return;
     }
     if (mediaAwaitingInit !== null) {
-      if (nextItem !== undefined && mediaAwaitingInit.segment.id === nextItem.segment.id) {
+      if (
+        nextItem !== undefined &&
+        mediaAwaitingInit.segment.id === nextItem.segment.id
+      ) {
         // This is an invariant check: if the now most wanted segment is already
         // loaded and waiting, we don't want any media request
         if (currentContentInfo.mediaSegmentRequest !== null) {
