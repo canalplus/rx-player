@@ -562,11 +562,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                 }
                 emitChunk(parsed);
               } catch (error) {
-                if (this._currentContentInfo !== contentInfo) {
-                  canceller.cancel("SegmentQueue obsolete media segment");
-                } else {
-                  stopQueueAndEmitError(error, "SegmentQueue media processing failure");
-                }
+                stopQueueAndEmitError(error, "SegmentQueue media processing failure");
               }
             } else {
               initSegmentInfoRef.waitUntilDefined(
@@ -583,18 +579,6 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                     }
                     emitChunk(parsed);
                   } catch (error) {
-                    const firstMediaSegment = arrayFind(
-                      downloadQueue.getValue(),
-                      (item) => !item.segment.isInit,
-                    );
-                    if (
-                      this._currentContentInfo !== contentInfo ||
-                      firstMediaSegment === undefined ||
-                      firstMediaSegment.segment.id !== segment.id
-                    ) {
-                      canceller.cancel("SegmentQueue obsolete media segment");
-                      return;
-                    }
                     stopQueueAndEmitError(error, "SegmentQueue media processing failure");
                   }
                 },
