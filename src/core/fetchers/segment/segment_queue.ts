@@ -60,11 +60,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
   private _currentContentInfo: ISegmentQueueContentInfo | null;
 
   /**
-   * Indicates whether the segment queue is inturrupted or if
-   * it is authorized to download segment data.
-   * Updating this value to `true` should stop the
-   * loading of new media data. Updating this value to `false` should
-   * restart the downloading queue.
+   * When `true`, the `SegmentQueue` avoids starting new media segment
+   * requests. Setting it back to `false` lets them be started again.
+   * A media segment request already pending may still complete.
    * Note: this does not affect the downloading of init segment as
    * they are always downloaded, regardless of this property value.
    *
@@ -185,7 +183,14 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     let downloadQueueCounter = 0;
     this.isMediaSegmentQueueInterrupted.onUpdate(
       (val) => {
-        if (!val) {
+        if (val) {
+          return;
+        } else {
+          const { mediaSegmentRequest } = currentContentInfo;
+          if (mediaSegmentRequest !== null && !mediaSegmentRequest.canceller.isUsed()) {
+            // Interruptions only prevent new requests: this one never stopped.
+            return;
+          }
           const cnt = downloadQueueCounter;
           log.debug("SF", "Media segment can be loaded again, restarting queue.", {
             type: content.adaptation.type,
