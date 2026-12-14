@@ -33,8 +33,8 @@ function setup() {
       onChunk: noop,
       onAllChunksReceived: noop,
       onRetry: noop,
-      beforeEnded: noop,
-      beforeInterrupted: noop,
+      onComplete: noop,
+      onInterrupted: noop,
     },
     canceller.signal,
   );

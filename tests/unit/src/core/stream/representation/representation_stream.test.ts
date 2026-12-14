@@ -149,7 +149,7 @@ describe("RepresentationStream", () => {
     expect(signal.isCancelled()).toBe(false);
     expect(terminating).not.toHaveBeenCalled();
 
-    request.beforeEnded();
+    request.onComplete();
     expect(terminating).toHaveBeenCalledTimes(1);
     bufferGoal.setValue(30);
     expect(terminating).toHaveBeenCalledTimes(1);
@@ -190,7 +190,7 @@ describe("RepresentationStream", () => {
     expect(signal.isCancelled()).toBe(false);
     expect(terminating).not.toHaveBeenCalled();
 
-    request.beforeEnded();
+    request.onComplete();
     expect(terminating).toHaveBeenCalledTimes(1);
     bufferGoal.setValue(30);
     expect(terminating).toHaveBeenCalledTimes(1);

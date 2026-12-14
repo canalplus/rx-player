@@ -95,14 +95,14 @@ export default class TaskPrioritizer<T> {
             return;
           }
           newTask.hasEnded = true;
-          // TODO The task is still counted as pending while `beforeEnded` runs,
+          // TODO The task is still counted as pending while `onComplete` runs,
           // so tasks created from it may wait when they should start right away.
           try {
-            callbacks.beforeEnded();
+            callbacks.onComplete();
           } catch (err) {
             log.warn(
               "SF",
-              "beforeEnded callback failed",
+              "onComplete callback failed",
               err instanceof Error ? err : "Unknown Error",
             );
           }
@@ -407,7 +407,7 @@ interface IPrioritizerTask<T> {
   /**
    * `true` if the underlying wrapped promise is either errored or completed.
    *
-   * Set as soon as the task succeeds, before `beforeEnded` is called.
+   * Set as soon as the task succeeds, before `onComplete` is called.
    */
   hasEnded: boolean;
   /**
@@ -455,11 +455,11 @@ export interface ITaskPrioritizerCallbacks {
    */
   onInterrupted(): void;
   /**
-   * Callback called when the task ended just before the `TaskPrioritizer`
-   * chooses the next task(s) to run.
+   * Callback called once, when the task succeeded, before the
+   * `TaskPrioritizer` chooses the next task(s) to run.
    *
    * You can use this callback to add yet other tasks just in time before the
    * `TaskPrioritizer` chooses the next one.
    */
-  beforeEnded(): void;
+  onComplete(): void;
 }

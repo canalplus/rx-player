@@ -605,7 +605,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
            * Callback called right after the request ended but before the next
            * requests are scheduled. It is used to schedule the next segment.
            */
-          beforeEnded: (): void => {
+          onComplete: (): void => {
             if (isObsolete()) {
               unlinkCanceller();
               return;
@@ -726,7 +726,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             segmentId: initSegment.id,
           });
         },
-        beforeEnded: () => {
+        onComplete: () => {
           unlinkCanceller();
           if (isObsolete()) {
             return;

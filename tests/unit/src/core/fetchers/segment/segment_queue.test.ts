@@ -129,7 +129,7 @@ describe("SegmentQueue", () => {
       downloadQueue = queue.resetForContent(makeContent(), initSeg, undefined);
       downloadQueue.setValue([{ segment: initSeg, priority: 3 }]);
       // The cancelled request must not clear its replacement.
-      callbacks.beforeEnded();
+      callbacks.onComplete();
       return Promise.resolve();
     });
     downloadQueue.setValue([{ segment: initSeg, priority: 1 }]);
@@ -154,7 +154,7 @@ describe("SegmentQueue", () => {
       downloadQueue.setValue([]);
       downloadQueue.setValue([{ segment: mediaSeg, priority: 3 }]);
       // The cancelled request must not clear its replacement.
-      callbacks.beforeEnded();
+      callbacks.onComplete();
       return Promise.resolve();
     });
     downloadQueue.setValue([{ segment: mediaSeg, priority: 1 }]);
@@ -255,7 +255,7 @@ describe("SegmentQueue", () => {
         initCallbacks.onRetry(new OtherError("PIPELINE_LOAD_ERROR", "network error"));
         initCallbacks.onChunk(() => makeInitChunk(1000));
         initCallbacks.onAllChunksReceived();
-        initCallbacks.beforeEnded();
+        initCallbacks.onComplete();
       });
 
       queue.stop("stop content");
@@ -312,7 +312,7 @@ describe("SegmentQueue", () => {
         mediaCallbacks.onRetry(new OtherError("PIPELINE_LOAD_ERROR", "network error"));
         mediaCallbacks.onChunk(() => makeMediaChunk());
         mediaCallbacks.onAllChunksReceived();
-        mediaCallbacks.beforeEnded();
+        mediaCallbacks.onComplete();
       });
 
       queue.stop("stop content");
@@ -448,7 +448,7 @@ describe("SegmentQueue", () => {
         initCallbacks.onRetry(new OtherError("PIPELINE_LOAD_ERROR", "network error"));
         initCallbacks.onChunk(() => makeInitChunk(1000));
         initCallbacks.onAllChunksReceived();
-        initCallbacks.beforeEnded();
+        initCallbacks.onComplete();
       });
 
       queue.resetForContent(makeContent(), null, undefined);
@@ -505,7 +505,7 @@ describe("SegmentQueue", () => {
         mediaCallbacks.onRetry(new OtherError("PIPELINE_LOAD_ERROR", "network error"));
         mediaCallbacks.onChunk(() => makeMediaChunk());
         mediaCallbacks.onAllChunksReceived();
-        mediaCallbacks.beforeEnded();
+        mediaCallbacks.onComplete();
       });
 
       queue.resetForContent(makeContent(), null, undefined);
@@ -745,7 +745,7 @@ describe("SegmentQueue", () => {
       });
     });
 
-    it("moves to the next segment after beforeEnded is called", () => {
+    it("moves to the next segment after onComplete is called", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
 
@@ -760,7 +760,7 @@ describe("SegmentQueue", () => {
 
       // Simulate end of first request
       const callbacks = captureRequestCallbacks(0);
-      callbacks.beforeEnded();
+      callbacks.onComplete();
 
       // A second request should have started for s2
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
@@ -789,7 +789,7 @@ describe("SegmentQueue", () => {
       callbacks.onAllChunksReceived();
       expect(requestEndedHandler).not.toHaveBeenCalled();
 
-      callbacks.beforeEnded();
+      callbacks.onComplete();
       expect(requestEndedHandler).toHaveBeenCalledTimes(1);
       expect(requestEndedHandler).toHaveBeenCalledWith(seg1);
       expect(requestedOnEnd).toBeNull();
@@ -815,7 +815,7 @@ describe("SegmentQueue", () => {
       const signal = mockCreateRequest.mock.calls[0][3];
       callbacks.onChunk(() => makeMediaChunk());
       callbacks.onAllChunksReceived();
-      callbacks.beforeEnded();
+      callbacks.onComplete();
 
       expect(signal.isCancelled()).toBe(false);
       expect(requestedBeforeEnd).toBe(segA);
@@ -847,7 +847,7 @@ describe("SegmentQueue", () => {
       const signal = mockCreateRequest.mock.calls[0][3];
       callbacks.onChunk(() => makeMediaChunk());
       callbacks.onAllChunksReceived();
-      callbacks.beforeEnded();
+      callbacks.onComplete();
 
       // The init segment arrives, the media segment can now finish
       captureRequestCallbacks(1).onChunk(() => makeInitChunk());
@@ -872,7 +872,7 @@ describe("SegmentQueue", () => {
 
       downloadQueue.setValue([{ segment: seg1, priority: 1 }]);
 
-      captureRequestCallbacks(0).beforeEnded();
+      captureRequestCallbacks(0).onComplete();
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       expect(mockCreateRequest.mock.calls[1][0].segment).toBe(seg2);
       expect(queue.getRequestedMediaSegment()).toBe(seg2);
@@ -889,7 +889,7 @@ describe("SegmentQueue", () => {
       });
       wanted.setValue([item]);
       captureRequestCallbacks().onAllChunksReceived();
-      captureRequestCallbacks().beforeEnded();
+      captureRequestCallbacks().onComplete();
       expect(mockCreateRequest).toHaveBeenCalledTimes(1);
       interruptedRef.setValue(false);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
@@ -909,7 +909,7 @@ describe("SegmentQueue", () => {
       const media = captureRequestCallbacks(0);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
-      media.beforeEnded();
+      media.onComplete();
       interruptedRef.setValue(true);
       wanted.setValue([]);
       expect(empty).toHaveBeenCalledTimes(1);
@@ -928,7 +928,7 @@ describe("SegmentQueue", () => {
       const media = captureRequestCallbacks(0);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
-      media.beforeEnded();
+      media.onComplete();
 
       const initSignal = mockCreateRequest.mock.calls[1][3];
       queue.addEventListener("emptyQueue", () => {
@@ -955,7 +955,7 @@ describe("SegmentQueue", () => {
       const media = captureRequestCallbacks(0);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
-      media.beforeEnded();
+      media.onComplete();
 
       const initSignal = mockCreateRequest.mock.calls[1][3];
       queue.addEventListener("emptyQueue", () => queue.stop("test"));
@@ -977,7 +977,7 @@ describe("SegmentQueue", () => {
       const media = captureRequestCallbacks(0);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
-      media.beforeEnded();
+      media.onComplete();
 
       const initSignal = mockCreateRequest.mock.calls[1][3];
       const mediaSignal = mockCreateRequest.mock.calls[0][3];
@@ -1013,7 +1013,7 @@ describe("SegmentQueue", () => {
       const media = captureRequestCallbacks(0);
       media.onChunk(parse);
       media.onAllChunksReceived();
-      media.beforeEnded();
+      media.onComplete();
       const signal = mockCreateRequest.mock.calls[0][3];
       signal.register(() => {
         captureRequestCallbacks(1).onChunk(() => makeInitChunk());
@@ -1038,7 +1038,7 @@ describe("SegmentQueue", () => {
       const media = captureRequestCallbacks(0);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
-      media.beforeEnded();
+      media.onComplete();
       const signal = mockCreateRequest.mock.calls[0][3];
       signal.register(() => wanted.setValue(first));
       wanted.setValue([]);
@@ -1057,7 +1057,7 @@ describe("SegmentQueue", () => {
       wanted.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
       queue.addEventListener("emptyQueue", () => {
         wanted.setValue(next);
-        captureRequestCallbacks(1).beforeEnded();
+        captureRequestCallbacks(1).onComplete();
       });
       wanted.setValue(next);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
@@ -1072,7 +1072,7 @@ describe("SegmentQueue", () => {
       queue.addEventListener("segmentRequestEnded", () => queue.stop("done"));
       wanted.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
       captureRequestCallbacks().onAllChunksReceived();
-      captureRequestCallbacks().beforeEnded();
+      captureRequestCallbacks().onComplete();
       expect(empty).not.toHaveBeenCalled();
     });
 
@@ -1092,14 +1092,14 @@ describe("SegmentQueue", () => {
       const segmentACallbacks = captureRequestCallbacks(0);
       segmentACallbacks.onChunk(() => makeMediaChunk());
       segmentACallbacks.onAllChunksReceived();
-      segmentACallbacks.beforeEnded();
+      segmentACallbacks.onComplete();
       wanted.setValue([...wanted.getValue()]); // Same head: keep the download.
 
       wanted.setValue([{ segment: makeMediaSegment("B"), priority: 1 }]);
       const segmentBCallbacks = captureRequestCallbacks(2);
       segmentBCallbacks.onChunk(() => makeMediaChunk());
       segmentBCallbacks.onAllChunksReceived();
-      segmentBCallbacks.beforeEnded();
+      segmentBCallbacks.onComplete();
       wanted.setValue([...wanted.getValue()]); // Same head: keep the download.
 
       captureRequestCallbacks(1).onChunk(() => makeInitChunk());
@@ -1123,7 +1123,7 @@ describe("SegmentQueue", () => {
       const parseDiscarded = vi.fn(() => makeMediaChunk());
       media.onChunk(parseDiscarded);
       media.onAllChunksReceived();
-      media.beforeEnded();
+      media.onComplete();
       wanted.setValue([b]);
       const bSignal = mockCreateRequest.mock.calls[2][3];
       wanted.setValue([a]);
@@ -1152,7 +1152,7 @@ describe("SegmentQueue", () => {
       const media = captureRequestCallbacks(0);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
-      media.beforeEnded();
+      media.onComplete();
       captureRequestCallbacks(1).onChunk(() => makeInitChunk());
       expect(completed).not.toHaveBeenCalled();
       expect(queue.getRequestedMediaSegment()).toBe(b.segment);
@@ -1278,14 +1278,14 @@ describe("SegmentQueue", () => {
       initCallbacks.onChunk(() => makeInitChunk());
       const mediaCallbacks = captureRequestCallbacks(0);
       mediaCallbacks.onAllChunksReceived();
-      mediaCallbacks.beforeEnded();
+      mediaCallbacks.onComplete();
       expect(wanted.getValue()).toEqual([initItem, b]);
       expect(queue.getRequestedMediaSegment()).toBe(b.segment);
       expect(mockUpdatePriority).toHaveBeenCalledTimes(1);
       expect(mockUpdatePriority).toHaveBeenCalledWith(initContext, b.priority);
 
       initCallbacks.onAllChunksReceived();
-      initCallbacks.beforeEnded();
+      initCallbacks.onComplete();
       expect(wanted.getValue()).toEqual([b]);
       wanted.setValue([initItem, b]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
@@ -1335,7 +1335,7 @@ describe("SegmentQueue", () => {
       expect(queue.getRequestedInitSegment()).toBe(initSeg);
       expect(requestEndedHandler).not.toHaveBeenCalled();
 
-      callbacks.beforeEnded();
+      callbacks.onComplete();
       expect(requestEndedHandler).toHaveBeenCalledTimes(1);
       expect(requestEndedHandler).toHaveBeenCalledWith(initSeg);
       expect(requestedOnEnd).toBeNull();
@@ -1372,7 +1372,7 @@ describe("SegmentQueue", () => {
       const callbacks = captureRequestCallbacks(0);
       callbacks.onChunk(() => makeMediaChunk());
       callbacks.onAllChunksReceived();
-      callbacks.beforeEnded();
+      callbacks.onComplete();
 
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       expect(mockCreateRequest.mock.calls[0][0].segment).toBe(segA);
@@ -1403,7 +1403,7 @@ describe("SegmentQueue", () => {
       const callbacks = captureRequestCallbacks(0);
       callbacks.onChunk(() => makeMediaChunk());
       callbacks.onAllChunksReceived();
-      callbacks.beforeEnded();
+      callbacks.onComplete();
 
       // The init segment arrives, the media segment can now finish
       captureRequestCallbacks(1).onChunk(() => makeInitChunk());
@@ -1435,7 +1435,7 @@ describe("SegmentQueue", () => {
       interruptedRef.setValue(false);
 
       expect(queue.getRequestedMediaSegment()?.id).toBe("B");
-      captureRequestCallbacks(1).beforeEnded();
+      captureRequestCallbacks(1).onComplete();
       expect(queue.getRequestedMediaSegment()?.id).toBe("C");
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
       expect(mockCreateRequest.mock.calls[0][0].segment.id).toBe("A");
@@ -1521,7 +1521,7 @@ describe("SegmentQueue", () => {
       throw parseError;
     });
     mediaCallbacks.onAllChunksReceived();
-    mediaCallbacks.beforeEnded();
+    mediaCallbacks.onComplete();
     await Promise.resolve();
 
     expect(onError).toHaveBeenCalledTimes(1);
@@ -1561,7 +1561,7 @@ describe("SegmentQueue", () => {
       throw parseError;
     });
     mediaCallbacks.onAllChunksReceived();
-    mediaCallbacks.beforeEnded();
+    mediaCallbacks.onComplete();
     finishLoad();
     await Promise.resolve();
     expect(onError).not.toHaveBeenCalled();
@@ -1657,7 +1657,7 @@ describe("SegmentQueue", () => {
     // Parsing waits for the init segment
     expect(parse).not.toHaveBeenCalled();
     callbacks.onAllChunksReceived();
-    callbacks.beforeEnded();
+    callbacks.onComplete();
     captureRequestCallbacks(1).onChunk(() => makeInitChunk(90000));
 
     expect(parse).toHaveBeenCalledTimes(1);
@@ -1682,7 +1682,7 @@ describe("SegmentQueue", () => {
       throw new Error("Cannot parse the chunk");
     });
     mediaCallbacks.onAllChunksReceived();
-    mediaCallbacks.beforeEnded();
+    mediaCallbacks.onComplete();
 
     // Another media segment is now the most needed one.
     const nextMedia = makeMediaSegment("media-2");
