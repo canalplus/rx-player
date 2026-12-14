@@ -139,6 +139,8 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * @returns {Object} - Reference to the wanted segments. The first media
    * segment determines the priority of init, if still needed. With no wanted
    * media, include the configured init segment to request it on its own.
+   * Always update it through `setValue` with a new array: modifying the
+   * current array in place is not supported.
    */
   public resetForContent(
     content: ISegmentQueueContext,
