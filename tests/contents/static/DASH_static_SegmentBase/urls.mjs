@@ -70,6 +70,26 @@ export default [
     contentType: "application/dash+xml",
   },
 
+  {
+    url: BASE_URL + "without_sidx.mpd",
+    path: path.join(currentDirectory, "./media/without_sidx.mpd"),
+    contentType: "application/dash+xml",
+  },
+  {
+    url: BASE_URL + "without_sidx_segment_list.mpd",
+    path: path.join(currentDirectory, "./media/without_sidx_segment_list.mpd"),
+    contentType: "application/dash+xml",
+  },
+  {
+    url: BASE_URL + "without_sidx.mp4",
+    path: path.join(currentDirectory, "./media/v-0144p-0100k-libx264.mp4"),
+    postProcess(buffer) {
+      // Remove the sidx between the initialization and media fragments.
+      return Buffer.concat([buffer.subarray(0, 807), buffer.subarray(1019)]);
+    },
+    contentType: "video/mp4",
+  },
+
   ...mp4AudioSegments,
   ...webmAudioSegments,
   ...mp4VideoSegments,
