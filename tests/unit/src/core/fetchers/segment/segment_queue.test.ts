@@ -626,6 +626,116 @@ describe("SegmentQueue", () => {
       expect(requestedDuringCancel).toBe(segA);
       expect(queue.getRequestedMediaSegment()).toBe(segA);
     });
+
+    it("returns a downloaded media segment until it's done waiting for init", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(
+        makeContent(),
+        makeInitSegment("init"),
+        undefined,
+      );
+      const segA = makeMediaSegment("A");
+      const requested: Record<string, unknown> = {};
+      queue.addEventListener("parsedMediaSegment", () => {
+        requested.parsed = queue.getRequestedMediaSegment();
+      });
+      queue.addEventListener("fullyLoadedSegment", () => {
+        requested.fullyLoaded = queue.getRequestedMediaSegment();
+      });
+      queue.addEventListener("segmentRequestEnded", () => {
+        requested.ended = queue.getRequestedMediaSegment();
+      });
+      downloadQueue.setValue([{ segment: segA, priority: 1 }]);
+      const media = captureRequestCallbacks(0);
+      media.onChunk(() => makeMediaChunk());
+      media.onAllChunksReceived();
+      media.onComplete();
+
+      expect(queue.getRequestedMediaSegment()).toBe(segA);
+
+      captureRequestCallbacks(1).onChunk(() => makeInitChunk());
+      expect(requested).toEqual({ parsed: segA, fullyLoaded: segA, ended: null });
+      expect(queue.getRequestedMediaSegment()).toBeNull();
+    });
+
+    it("keeps a media segment waiting for init when the same head is wanted again", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(
+        makeContent(),
+        makeInitSegment("init"),
+        undefined,
+      );
+      const segA = makeMediaSegment("A");
+      const parsed = vi.fn();
+      const ended = vi.fn();
+      queue.addEventListener("parsedMediaSegment", parsed);
+      queue.addEventListener("segmentRequestEnded", ended);
+      downloadQueue.setValue([{ segment: segA, priority: 1 }]);
+      const media = captureRequestCallbacks(0);
+      media.onChunk(() => makeMediaChunk());
+      media.onAllChunksReceived();
+      media.onComplete();
+
+      // What `RepresentationStream` does on a non-urgent termination
+      const requested = queue.getRequestedMediaSegment();
+      expect(requested).toBe(segA);
+      downloadQueue.setValue([{ segment: segA, priority: 1 }]);
+
+      expect(mockCreateRequest.mock.calls[0][3].isCancelled()).toBe(false);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      expect(queue.getRequestedMediaSegment()).toBe(segA);
+
+      captureRequestCallbacks(1).onChunk(() => makeInitChunk());
+      expect(parsed).toHaveBeenCalledTimes(1);
+      expect(ended).toHaveBeenCalledWith(segA);
+    });
+
+    it("returns null for a media segment waiting for init dropped by a head change", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(
+        makeContent(),
+        makeInitSegment("init"),
+        undefined,
+      );
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      const media = captureRequestCallbacks(0);
+      media.onChunk(() => makeMediaChunk());
+      media.onAllChunksReceived();
+      media.onComplete();
+
+      let requestedDuringCancel: unknown = "not called";
+      mockCreateRequest.mock.calls[0][3].register(() => {
+        requestedDuringCancel = queue.getRequestedMediaSegment();
+      });
+      const segB = makeMediaSegment("B");
+      downloadQueue.setValue([{ segment: segB, priority: 1 }]);
+
+      expect(requestedDuringCancel).toBeNull();
+      expect(queue.getRequestedMediaSegment()).toBe(segB);
+    });
+
+    it("returns null for a media segment waiting for init dropped by an emptied queue", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(
+        makeContent(),
+        makeInitSegment("init"),
+        undefined,
+      );
+      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      const media = captureRequestCallbacks(0);
+      media.onChunk(() => makeMediaChunk());
+      media.onAllChunksReceived();
+      media.onComplete();
+
+      let requestedDuringCancel: unknown = "not called";
+      mockCreateRequest.mock.calls[0][3].register(() => {
+        requestedDuringCancel = queue.getRequestedMediaSegment();
+      });
+      downloadQueue.setValue([]);
+
+      expect(requestedDuringCancel).toBeNull();
+      expect(queue.getRequestedMediaSegment()).toBeNull();
+    });
   });
 
   describe("media segment downloading", () => {
@@ -935,7 +1045,7 @@ describe("SegmentQueue", () => {
       captureRequestCallbacks(1).onChunk(() => makeInitChunk());
 
       expect(signal.isCancelled()).toBe(false);
-      expect(requestedBeforeEnd).toBeNull();
+      expect(requestedBeforeEnd).toBe(segA);
       expect(requestEndedHandler).toHaveBeenCalledTimes(1);
       expect(requestEndedHandler).toHaveBeenCalledWith(segA);
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);

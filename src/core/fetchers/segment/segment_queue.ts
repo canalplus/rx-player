@@ -100,21 +100,23 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 
   /**
    * Returns the media segment currently being requested.
+   * This includes a media segment whose download ended but which is still
+   * waiting for the initialization segment to be processed.
    * Returns `null` if no media segment request is pending.
    * @returns {Object | null}
    */
   public getRequestedMediaSegment(): ISegment | null {
-    if (
-      // Not started
-      this._currentContentInfo === null ||
-      // No request
-      this._currentContentInfo.mediaSegmentRequest === null ||
-      // Request is cancelled
-      this._currentContentInfo.mediaSegmentRequest.canceller.isUsed()
-    ) {
+    if (this._currentContentInfo === null) {
       return null;
     }
-    return this._currentContentInfo.mediaSegmentRequest.segment;
+    const { mediaSegmentRequest, mediaAwaitingInit } = this._currentContentInfo;
+    if (mediaSegmentRequest !== null && !mediaSegmentRequest.canceller.isUsed()) {
+      return mediaSegmentRequest.segment;
+    }
+    if (mediaAwaitingInit !== null && !mediaAwaitingInit.canceller.isUsed()) {
+      return mediaAwaitingInit.segment;
+    }
+    return null;
   }
 
   /**

@@ -118,6 +118,19 @@ function makeParsedInitChunk() {
   };
 }
 
+/** Parsed media chunk without data, as returned by a transport's segment parser. */
+function makeParsedMediaChunk() {
+  return {
+    segmentType: "media" as const,
+    chunkData: null,
+    chunkInfos: null,
+    chunkSize: undefined,
+    chunkOffset: 0,
+    appendWindow: [undefined, undefined] as [undefined, undefined],
+    protectionData: [],
+  };
+}
+
 describe("RepresentationStream", () => {
   afterEach(() => {
     vi.resetAllMocks();
@@ -193,6 +206,55 @@ describe("RepresentationStream", () => {
     request.onComplete();
     expect(terminating).toHaveBeenCalledTimes(1);
     bufferGoal.setValue(30);
+    expect(terminating).toHaveBeenCalledTimes(1);
+    expect(prepareRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a downloaded media segment waiting for init on non-urgent termination", () => {
+    const mediaSegment = createSegment({ id: "media" });
+    mockGetBufferStatus.mockReturnValue(
+      makeBufferStatus([{ segment: mediaSegment, priority: 2 }]),
+    );
+    const {
+      prepareRequest,
+      segmentQueue,
+      initSegment,
+      signalSegmentComplete,
+      terminate,
+      terminating,
+    } = startRepresentationStream(true);
+
+    const [mediaContext, , mediaRequest, mediaSignal] = prepareRequest.mock.calls[0];
+    expect(mediaContext.segment).toBe(mediaSegment);
+    const [initContext, , initRequest, initSignal] = prepareRequest.mock.calls[1];
+    expect(initContext.segment).toBe(initSegment);
+
+    // The media segment is downloaded but waits for the init segment
+    mediaRequest.onChunk(() => makeParsedMediaChunk());
+    mediaRequest.onAllChunksReceived();
+    mediaRequest.onComplete();
+    expect(segmentQueue.getRequestedMediaSegment()).toBe(mediaSegment);
+
+    // That media segment is still the most needed one: it is kept
+    terminate.setValue({ urgent: false, reason: "switch" });
+    expect(mediaSignal.isCancelled()).toBe(false);
+    expect(segmentQueue.getRequestedMediaSegment()).toBe(mediaSegment);
+
+    initRequest.onChunk(() => makeParsedInitChunk());
+    initRequest.onAllChunksReceived();
+    expect(signalSegmentComplete).toHaveBeenCalledTimes(2);
+    expect(signalSegmentComplete).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ segment: mediaSegment }),
+    );
+    expect(signalSegmentComplete).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ segment: initSegment }),
+    );
+    expect(terminating).not.toHaveBeenCalled();
+
+    initRequest.onComplete();
+    expect(initSignal.isCancelled()).toBe(false);
     expect(terminating).toHaveBeenCalledTimes(1);
     expect(prepareRequest).toHaveBeenCalledTimes(2);
   });
