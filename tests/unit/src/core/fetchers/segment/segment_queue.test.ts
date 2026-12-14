@@ -191,6 +191,38 @@ describe("SegmentQueue", () => {
       // createRequest should never have been called (no init, queue was stopped).
       expect(mockCreateRequest).not.toHaveBeenCalled();
     });
+
+    it("keeps content installed by a cancellation callback during stop", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const downloadQueue = queue.resetForContent(makeContent(), false, undefined);
+      const firstSegment = makeMediaSegment("A");
+      const nextSegment = makeMediaSegment("B");
+      downloadQueue.setValue({
+        initSegment: null,
+        segmentQueue: [{ segment: firstSegment, priority: 1 }],
+      });
+      const firstSignal = mockCreateRequest.mock.calls[0][3];
+      firstSignal.register(() => {
+        const nextQueue = queue.resetForContent(makeContent(), false, undefined);
+        nextQueue.setValue({
+          initSegment: null,
+          segmentQueue: [{ segment: nextSegment, priority: 1 }],
+        });
+      });
+
+      queue.stop("stop first content");
+
+      expect(firstSignal.isCancelled()).toBe(true);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      const nextSignal = mockCreateRequest.mock.calls[1][3];
+      expect(nextSignal.isCancelled()).toBe(false);
+      expect(queue.getRequestedMediaSegment()).toBe(nextSegment);
+
+      queue.stop("stop replacement content");
+
+      expect(nextSignal.isCancelled()).toBe(true);
+      expect(queue.getRequestedMediaSegment()).toBeNull();
+    });
   });
 
   describe("resetForContent()", () => {

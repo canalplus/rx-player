@@ -202,8 +202,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * inspection.
    */
   public stop(reason: string | undefined) {
-    this._currentContentInfo?.currentCanceller.cancel(reason ?? "SegmentQueue stop");
+    const contentInfo = this._currentContentInfo;
     this._currentContentInfo = null;
+    contentInfo?.currentCanceller.cancel(reason ?? "SegmentQueue stop");
   }
 
   private _handleMediaQueueUpdate(
