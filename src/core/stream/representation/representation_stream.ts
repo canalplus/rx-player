@@ -35,7 +35,6 @@ import type {
 } from "../../fetchers/segment/segment_queue.ts";
 import EncryptionDataNotifier from "./encryption_data_notifier.ts";
 import type {
-  IQueuedSegment,
   IRepresentationStreamArguments,
   IRepresentationStreamCallbacks,
 } from "./types.ts";
@@ -192,7 +191,7 @@ export default function RepresentationStream<TSegmentDataType>(
   /** Emit the last scheduled downloading queue for segments. */
   const segmentsToLoadRef = segmentQueue.resetForContent(
     content,
-    hasInitSegment,
+    initSegmentState.segment,
     "new RepresentationStream linked to SegmentQueue",
   );
 
@@ -242,7 +241,7 @@ export default function RepresentationStream<TSegmentDataType>(
     );
     const { neededSegments } = status;
 
-    let neededInitSegment: IQueuedSegment | null = null;
+    let initSegmentPriority: number | null = null;
 
     // Add initialization segment if required
     if (!representation.index.isInitialized()) {
@@ -262,10 +261,7 @@ export default function RepresentationStream<TSegmentDataType>(
         );
       } else {
         const wantedStart = observation.position.getWanted();
-        neededInitSegment = {
-          segment: initSegmentState.segment,
-          priority: getSegmentPriority(period.start, wantedStart),
-        };
+        initSegmentPriority = getSegmentPriority(period.start, wantedStart);
       }
     } else if (
       initSegmentState.segment !== null &&
@@ -273,23 +269,19 @@ export default function RepresentationStream<TSegmentDataType>(
       (initSegmentState.readyState === "loading" ||
         (initSegmentState.readyState === "idle" && neededSegments.length > 0))
     ) {
-      const initSegmentPriority =
+      initSegmentPriority =
         neededSegments.length > 0
           ? neededSegments[0].priority
           : getSegmentPriority(period.start, initialWantedTime);
-      neededInitSegment = {
-        segment: initSegmentState.segment,
-        priority: initSegmentPriority,
-      };
     }
 
     const terminateVal = terminate.getValue();
     if (terminateVal === null) {
-      if (neededInitSegment !== null) {
+      if (initSegmentPriority !== null) {
         initSegmentState.readyState = "loading";
       }
       segmentsToLoadRef.setValue({
-        initSegment: neededInitSegment,
+        initSegmentPriority,
         segmentQueue: neededSegments,
       });
       if (canceller.signal.isCancelled()) {
@@ -300,7 +292,7 @@ export default function RepresentationStream<TSegmentDataType>(
         bufferType,
         representationBitrate: content.representation.bitrate,
       });
-      segmentsToLoadRef.setValue({ initSegment: null, segmentQueue: [] });
+      segmentsToLoadRef.setValue({ initSegmentPriority: null, segmentQueue: [] });
       if (canceller.signal.isCancelled()) {
         return; // previous call has stopped loading operations by side-effect
       }
@@ -325,15 +317,15 @@ export default function RepresentationStream<TSegmentDataType>(
           ? []
           : [mostNeededSegment];
 
-      const nextInit = initSegmentRequest === null ? null : neededInitSegment;
+      const nextInitPriority = initSegmentRequest === null ? null : initSegmentPriority;
       segmentsToLoadRef.setValue({
-        initSegment: nextInit,
+        initSegmentPriority: nextInitPriority,
         segmentQueue: nextQueue,
       });
       if (canceller.signal.isCancelled()) {
         return; // previous call has stopped loading operations by side-effect
       }
-      if (nextQueue.length === 0 && nextInit === null) {
+      if (nextQueue.length === 0 && nextInitPriority === null) {
         log.debug("Stream", "No request left, terminate", {
           bufferType,
           representationBitrate: content.representation.bitrate,
