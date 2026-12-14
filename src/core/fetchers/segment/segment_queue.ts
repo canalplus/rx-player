@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { OtherError } from "../../../errors/index.ts";
 import log from "../../../log.ts";
 import type {
   IManifest,
@@ -737,6 +738,13 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           }
           if (contentInfo.initSegmentRequest !== pendingRequest) {
             hasEnded = true;
+            return;
+          }
+          if (initSegmentInfoRef.getValue() === undefined) {
+            stopQueueAndEmitError(
+              new OtherError("NONE", "Init segment request ended without chunk."),
+              "SegmentQueue init segment no data",
+            );
             return;
           }
           contentInfo.initSegmentRequest = null;
