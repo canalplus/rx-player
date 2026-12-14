@@ -252,7 +252,6 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           return;
         }
         if (nextItem === undefined) {
-          this.trigger("emptyQueue", null);
           return;
         }
       }
@@ -404,7 +403,6 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       }
       if (startingSegment === undefined) {
         contentInfo.mediaSegmentRequest = null;
-        this.trigger("emptyQueue", null);
         return;
       }
       const { mediaAwaitingInit } = contentInfo;
@@ -482,8 +480,11 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         if (currentCanceller.isUsed() || contentInfo.mediaSegmentRequest !== null) {
           return;
         }
-        if (!downloadQueue.getValue().some((item) => !item.segment.isInit)) {
-          this.trigger("emptyQueue", null);
+        const currentQueue = downloadQueue.getValue();
+        if (!currentQueue.some((item) => !item.segment.isInit)) {
+          if (currentQueue.length === 0) {
+            this.trigger("queueEnded", null);
+          }
           return;
         }
         recursivelyRequestSegments();
@@ -750,6 +751,12 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             }
           }
           this.trigger("segmentRequestEnded", initSegment);
+          if (
+            !contentInfo.currentCanceller.isUsed() &&
+            contentInfo.downloadQueue.getValue().length === 0
+          ) {
+            this.trigger("queueEnded", null);
+          }
         },
         onChunk: (parse): void => {
           if (isObsolete()) {
@@ -877,10 +884,13 @@ export interface ISegmentQueueEvent<T> {
    */
   requestRetry: IRequestRetryPayload;
   /**
-   * Notify that the media segment queue is now empty.
-   * This can be used to re-check if any segment are now needed.
+   * Sent when the request of the last segment in the queue ended, and the
+   * queue is now empty.
+   *
+   * Always sent after the `segmentRequestEnded` event for the last loaded
+   * segment.
    */
-  emptyQueue: null;
+  queueEnded: null;
   /**
    * Notify that a fatal error happened (such as request failures), which has
    * completely stopped the downloading queue.
