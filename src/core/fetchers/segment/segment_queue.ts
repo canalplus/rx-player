@@ -452,10 +452,15 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           return;
         }
         isTaskComplete = true;
-        this.stop(failureReason);
-        // A completed load may still have callbacks waiting for init metadata.
+        const currentContentInfo = this._currentContentInfo;
+        this._currentContentInfo = null;
+        currentContentInfo?.currentCanceller.cancel(failureReason);
         canceller.cancel(failureReason);
-        this.trigger("error", error);
+
+        // TODO: How do we know it's the same error?
+        if (this._currentContentInfo === null) {
+          this.trigger("error", error);
+        }
       };
 
       const emitChunk = (
@@ -693,8 +698,14 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         return;
       }
       hasEnded = true;
-      this.stop(failureReason);
-      this.trigger("error", error);
+      const currentContentInfo = this._currentContentInfo;
+      this._currentContentInfo = null;
+      currentContentInfo?.currentCanceller.cancel(failureReason);
+
+      // TODO: How do we know it's the same error?
+      if (this._currentContentInfo === null) {
+        this.trigger("error", error);
+      }
     };
 
     const request = this._segmentFetcher.prepareRequest(
