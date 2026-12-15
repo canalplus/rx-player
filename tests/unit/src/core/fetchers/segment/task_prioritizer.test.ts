@@ -1382,6 +1382,46 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     ]);
   });
 
+  it("ignores a priority change to the completing task while it submits its successor", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const { signal } = new TaskCanceller(undefined);
+    const events: string[] = [];
+    const first = () => Promise.resolve(1);
+    const callbacks = { onComplete: noop, onInterrupted: noop };
+    const result = prioritizer.create(
+      first,
+      1,
+      noInterruptionBlock,
+      {
+        onInterrupted: noop,
+        onComplete() {
+          prioritizer.updatePriority(first, 4);
+          void prioritizer.create(
+            createEventTask(2, events),
+            2,
+            noInterruptionBlock,
+            callbacks,
+            signal,
+          );
+          events.push("leaving onComplete");
+        },
+      },
+      signal,
+    );
+    const waiting = prioritizer.create(
+      createEventTask(3, events),
+      3,
+      noInterruptionBlock,
+      callbacks,
+      signal,
+    );
+
+    await Promise.all([result, waiting]);
+    expect(events).toEqual(["leaving onComplete", "2 started", "3 started"]);
+  });
+
   it("should not interrupt a task which ended when a high-priority task is created from its `onComplete`", async () => {
     const events: string[] = [];
     const prioritizer = new TaskPrioritizer<number>({

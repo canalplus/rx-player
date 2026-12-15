@@ -229,7 +229,10 @@ export default class TaskPrioritizer<T> {
     }
 
     const task = this._pendingTasks[pendingTasksIndex];
-    if (task.priority === priority) {
+
+    // `hasEnded` check allows to prevent currently-completing tasks from
+    // influencing priority reordering while they will be deleted anyway
+    if (task.hasEnded || task.priority === priority) {
       return;
     }
 
