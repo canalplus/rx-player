@@ -3,6 +3,7 @@ import arrayFind from "../../../utils/array_find.ts";
 import arrayFindIndex from "../../../utils/array_find_index.ts";
 import createCancellablePromise from "../../../utils/create_cancellable_promise.ts";
 import queueMicrotask from "../../../utils/queue_microtask.ts";
+import type { IReadOnlySharedReference } from "../../../utils/reference.ts";
 import type { CancellationSignal } from "../../../utils/task_canceller.ts";
 import TaskCanceller from "../../../utils/task_canceller.ts";
 
@@ -67,12 +68,15 @@ export default class TaskPrioritizer<T> {
    * @param {Function} taskFn
    * @param {number} priority
    * @param {Object} callbacks
+   * @param {Object} interruptWindowEnded - Set to `true` once the task reached
+   * the point where a higher-priority task should no longer interrupt it.
    * @param {Object} cancelSignal
    * @returns {Promise}
    */
   public create(
     taskFn: ITaskFn<T>,
     priority: number,
+    interruptWindowEnded: IReadOnlySharedReference<boolean>,
     callbacks: ITaskPrioritizerCallbacks,
     cancelSignal: CancellationSignal,
   ): Promise<T> {
@@ -89,8 +93,11 @@ export default class TaskPrioritizer<T> {
         const unlinkInterrupter = interrupter.linkToSignal(cancelSignal);
 
         const onRunSuccess = (value: T) => {
-          if (newTask.hasEnded || newTask.interrupter !== interrupter) {
-            // (If new interrupter, the task has been superseded)
+          if (
+            newTask.hasEnded ||
+            newTask.interrupter !== interrupter ||
+            interrupter.isUsed()
+          ) {
             unlinkInterrupter();
             return;
           }
@@ -147,6 +154,7 @@ export default class TaskPrioritizer<T> {
         priority,
         trigger,
         taskFn,
+        interruptWindowEnded,
         interrupter: null,
       };
 
@@ -297,7 +305,10 @@ export default class TaskPrioritizer<T> {
       while (this._isRunningHighPriorityTasks()) {
         const task = arrayFind(
           this._pendingTasks,
-          (pending) => !pending.hasEnded && pending.priority >= this._prioritySteps.low,
+          (pending) =>
+            !pending.hasEnded &&
+            pending.priority >= this._prioritySteps.low &&
+            !pending.interruptWindowEnded.getValue(),
         );
         if (task === undefined) {
           return;
@@ -405,6 +416,11 @@ interface IPrioritizerTask<T> {
   /** Priority of the task. Lower that number is, higher is the priority. */
   priority: number;
   /**
+   * Set to `true` once the task reaches the point where a higher-priority task
+   * should no longer interrupt it.
+   */
+  interruptWindowEnded: IReadOnlySharedReference<boolean>;
+  /**
    * `true` if the underlying wrapped promise is either errored or completed.
    *
    * Set as soon as the task succeeds, before `onComplete` is called.
@@ -451,7 +467,7 @@ export interface ITaskPrioritizerCallbacks {
    * function is called.
    *
    * The prioritizer may call the task function again to retry from scratch.
-   * If it receives a successful result before retrying, it skips the retry.
+   * The interrupted run can no longer complete the task.
    */
   onInterrupted(): void;
   /**

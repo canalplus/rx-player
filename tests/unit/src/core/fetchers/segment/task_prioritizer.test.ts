@@ -5,10 +5,13 @@ import type {
 } from "../../../../../../src/core/fetchers/segment/task_prioritizer.ts";
 import TaskPrioritizer from "../../../../../../src/core/fetchers/segment/task_prioritizer.ts";
 import noop from "../../../../../../src/utils/noop.ts";
+import SharedReference from "../../../../../../src/utils/reference.ts";
 import type { CancellationSignal } from "../../../../../../src/utils/task_canceller.ts";
 import TaskCanceller, {
   CancellationError,
 } from "../../../../../../src/utils/task_canceller.ts";
+
+const noInterruptionBlock = new SharedReference(false);
 
 function generateTaskFunction<T>(res: T): ITaskFn<T> {
   return (cancelSignal: CancellationSignal) => {
@@ -44,6 +47,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task,
         99,
+        noInterruptionBlock,
         {
           onInterrupted() {
             wasInterrupted++;
@@ -91,6 +95,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         99,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was1Interrupted++;
@@ -114,6 +119,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         99,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was2Interrupted++;
@@ -139,6 +145,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         99,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was3Interrupted++;
@@ -186,6 +193,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         20,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was1Interrupted++;
@@ -209,6 +217,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         15,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was2Interrupted++;
@@ -234,6 +243,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         10,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was3Interrupted++;
@@ -281,6 +291,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         10,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was1Interrupted++;
@@ -304,6 +315,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         15,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was2Interrupted++;
@@ -329,6 +341,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         20,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was3Interrupted++;
@@ -376,6 +389,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         25,
+        noInterruptionBlock,
         {
           onInterrupted() {
             expect(task1).toHaveBeenCalledTimes(1);
@@ -406,6 +420,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         1,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was2Interrupted++;
@@ -433,6 +448,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         10,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was3Interrupted++;
@@ -480,6 +496,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         25,
+        noInterruptionBlock,
         {
           onInterrupted() {
             expect(task1).toHaveBeenCalledTimes(1);
@@ -510,6 +527,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         26,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was2Interrupted++;
@@ -537,6 +555,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         10,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was3Interrupted++;
@@ -590,6 +609,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         25,
+        noInterruptionBlock,
         {
           onInterrupted() {
             prioritizer.updatePriority(task1, 1);
@@ -618,6 +638,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         2,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was2Interrupted++;
@@ -645,6 +666,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         10,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was3Interrupted++;
@@ -693,6 +715,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         25,
+        noInterruptionBlock,
         {
           onInterrupted() {
             prioritizer.updatePriority(task1, 1);
@@ -722,6 +745,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         2,
+        noInterruptionBlock,
         {
           onInterrupted() {
             expect(was1Interrupted).toEqual(1);
@@ -750,6 +774,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         10,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was3Interrupted++;
@@ -807,6 +832,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         25,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was1Interrupted++;
@@ -832,6 +858,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         25,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was2Interrupted++;
@@ -882,6 +909,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         15,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was1Interrupted++;
@@ -907,6 +935,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         19,
+        noInterruptionBlock,
         {
           onInterrupted() {
             was2Interrupted++;
@@ -1028,12 +1057,14 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const first = prioritizer.create(
       running,
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events),
       signal,
     );
     const second = prioritizer.create(
       waiting,
       30,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       signal,
     );
@@ -1054,6 +1085,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const low = prioritizer.create(
       createEventTask(1, events),
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events),
       new TaskCanceller(undefined).signal,
     );
@@ -1061,6 +1093,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const high = prioritizer.create(
       createEventTask(2, events),
       1,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
@@ -1083,10 +1116,17 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       .mockResolvedValueOnce(2);
     const onComplete = vi.fn();
     const onInterrupted = vi.fn();
-    const result = prioritizer.create(low, 25, { onComplete, onInterrupted }, signal);
+    const result = prioritizer.create(
+      low,
+      25,
+      noInterruptionBlock,
+      { onComplete, onInterrupted },
+      signal,
+    );
     const high = prioritizer.create(
       () => highRun.promise,
       2,
+      noInterruptionBlock,
       { onComplete: noop, onInterrupted: noop },
       signal,
     );
@@ -1103,18 +1143,22 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
-  it("accepts an interrupted run's success while it is still waiting to restart", async () => {
+  it("ignores an interrupted run's success while it is still waiting to restart", async () => {
     const prioritizer = new TaskPrioritizer<number>({
       prioritySteps: { high: 5, low: 20 },
     });
     const { signal } = new TaskCanceller(undefined);
     const oldRun = createDeferredRun();
     const highRun = createDeferredRun();
-    const low = vi.fn(() => oldRun.promise);
+    const low = vi
+      .fn<ITaskFn<number>>()
+      .mockReturnValueOnce(oldRun.promise)
+      .mockResolvedValueOnce(2);
     const onComplete = vi.fn();
     const result = prioritizer.create(
       low,
       25,
+      noInterruptionBlock,
       {
         onComplete,
         onInterrupted: () => oldRun.resolve(1),
@@ -1124,14 +1168,17 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const high = prioritizer.create(
       () => highRun.promise,
       2,
+      noInterruptionBlock,
       { onComplete: noop, onInterrupted: noop },
       signal,
     );
 
-    expect(await result).toBe(1);
+    await oldRun.promise;
+    expect(onComplete).not.toHaveBeenCalled();
     highRun.resolve(0);
     await high;
-    expect(low).toHaveBeenCalledTimes(1);
+    expect(await result).toBe(2);
+    expect(low).toHaveBeenCalledTimes(2);
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
@@ -1151,10 +1198,17 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       oldRun.reject(new Error("old run failed"));
     };
 
-    const result = prioritizer.create(low, 25, { onComplete, onInterrupted }, signal);
+    const result = prioritizer.create(
+      low,
+      25,
+      noInterruptionBlock,
+      { onComplete, onInterrupted },
+      signal,
+    );
     await prioritizer.create(
       generateTaskFunction(0),
       2,
+      noInterruptionBlock,
       { onComplete: noop, onInterrupted: noop },
       signal,
     );
@@ -1178,12 +1232,14 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const result = prioritizer.create(
       low,
       25,
+      noInterruptionBlock,
       { onComplete: noop, onInterrupted },
       signal,
     );
     const high = prioritizer.create(
       () => new Promise<number>((res) => setTimeout(() => res(0), 0)),
       2,
+      noInterruptionBlock,
       { onComplete: noop, onInterrupted: noop },
       signal,
     );
@@ -1208,6 +1264,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom1 = prioritizer.create(
       createEventTask(1, events),
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events, {
         onInterrupted() {
           if (!hasCreated) {
@@ -1215,6 +1272,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
             prom4 = prioritizer.create(
               createEventTask(4, events),
               1,
+              noInterruptionBlock,
               createEventCallbacks(4, events),
               canceller.signal,
             );
@@ -1226,12 +1284,14 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom2 = prioritizer.create(
       createEventTask(2, events),
       25,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
     const prom3 = prioritizer.create(
       createEventTask(3, events),
       1,
+      noInterruptionBlock,
       createEventCallbacks(3, events),
       canceller.signal,
     );
@@ -1273,6 +1333,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
             prom4 = prioritizer.create(
               createEventTask(4, events),
               1,
+              noInterruptionBlock,
               createEventCallbacks(4, events),
               canceller.signal,
             );
@@ -1280,18 +1341,21 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
         },
       }),
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events),
       canceller.signal,
     );
     const prom2 = prioritizer.create(
       createEventTask(2, events),
       25,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
     const prom3 = prioritizer.create(
       createEventTask(3, events),
       1,
+      noInterruptionBlock,
       createEventCallbacks(3, events),
       canceller.signal,
     );
@@ -1329,11 +1393,13 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom1 = prioritizer.create(
       createEventTask(1, events),
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events, {
         onComplete() {
           prom3 = prioritizer.create(
             createEventTask(3, events),
             1,
+            noInterruptionBlock,
             createEventCallbacks(3, events),
             canceller.signal,
           );
@@ -1344,6 +1410,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom2 = prioritizer.create(
       createEventTask(2, events),
       25,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
@@ -1377,6 +1444,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
             prom2 = prioritizer.create(
               createEventTask(2, events),
               1,
+              noInterruptionBlock,
               createEventCallbacks(2, events),
               canceller.signal,
             );
@@ -1384,6 +1452,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
         },
       }),
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events),
       canceller.signal,
     );
@@ -1406,6 +1475,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom1 = prioritizer.create(
       createEventTask(1, events),
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events, {
         onInterrupted() {
           if (!hasCreated) {
@@ -1413,6 +1483,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
             prom3 = prioritizer.create(
               createEventTask(3, events),
               30,
+              noInterruptionBlock,
               createEventCallbacks(3, events),
               canceller.signal,
             );
@@ -1424,6 +1495,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom2 = prioritizer.create(
       createEventTask(2, events),
       1,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
@@ -1452,6 +1524,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom1 = prioritizer.create(
       task1,
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events, {
         onInterrupted() {
           if (!hasUpdated) {
@@ -1465,6 +1538,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom2 = prioritizer.create(
       createEventTask(2, events),
       2,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
@@ -1492,6 +1566,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom1 = prioritizer.create(
       task1,
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events, {
         onInterrupted() {
           prioritizer.updatePriority(task1, 30);
@@ -1502,6 +1577,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom2 = prioritizer.create(
       createEventTask(2, events),
       1,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
@@ -1523,6 +1599,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom1 = prioritizer.create(
       createEventTask(1, events),
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events, {
         onInterrupted() {
           prioritizer.updatePriority(task2, 1);
@@ -1533,12 +1610,14 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom2 = prioritizer.create(
       task2,
       25,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
     const prom3 = prioritizer.create(
       createEventTask(3, events),
       1,
+      noInterruptionBlock,
       createEventCallbacks(3, events),
       canceller.signal,
     );
@@ -1577,12 +1656,14 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom1 = prioritizer.create(
       task1,
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events),
       canceller.signal,
     );
     const prom2 = prioritizer.create(
       createEventTask(2, events),
       2,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
@@ -1617,6 +1698,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
           prom2 = prioritizer.create(
             createEventTask(2, events),
             1,
+            noInterruptionBlock,
             createEventCallbacks(2, events),
             canceller.signal,
           );
@@ -1628,6 +1710,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom1 = prioritizer.create(
       task1,
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events),
       canceller.signal,
     );
@@ -1650,6 +1733,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom1 = prioritizer.create(
       task1,
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events, {
         onInterrupted() {
           if (!hasUpdated) {
@@ -1664,6 +1748,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom2 = prioritizer.create(
       createEventTask(2, events),
       2,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
@@ -1694,6 +1779,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       .create(
         createEventTask(1, events),
         25,
+        noInterruptionBlock,
         createEventCallbacks(1, events, {
           onInterrupted() {
             canceller1.cancel(undefined);
@@ -1705,6 +1791,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom2 = prioritizer.create(
       createEventTask(2, events),
       1,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
@@ -1732,6 +1819,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
           },
         }),
         25,
+        noInterruptionBlock,
         createEventCallbacks(1, events),
         canceller1.signal,
       )
@@ -1739,6 +1827,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom2 = prioritizer.create(
       createEventTask(2, events),
       1,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
@@ -1761,6 +1850,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom1 = prioritizer.create(
       createEventTask(1, events),
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events, {
         onInterrupted() {
           canceller2.cancel(undefined);
@@ -1772,6 +1862,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       .create(
         createEventTask(2, events),
         1,
+        noInterruptionBlock,
         createEventCallbacks(2, events),
         canceller2.signal,
       )
@@ -1803,6 +1894,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const low = prioritizer.create(
       createEventTask(1, events),
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events, {
         onInterrupted() {
           promotedCanceller.cancel(undefined);
@@ -1811,7 +1903,13 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       lowCanceller.signal,
     );
     const promoted = prioritizer
-      .create(promotedTask, 30, createEventCallbacks(2, events), promotedCanceller.signal)
+      .create(
+        promotedTask,
+        30,
+        noInterruptionBlock,
+        createEventCallbacks(2, events),
+        promotedCanceller.signal,
+      )
       .catch((err: unknown) => err);
     expect(events).toEqual(["1 started"]);
 
@@ -1841,6 +1939,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom1 = prioritizer.create(
       createEventTask(1, events),
       25,
+      noInterruptionBlock,
       createEventCallbacks(1, events, {
         onInterrupted() {
           throw new Error("onInterrupted error");
@@ -1851,6 +1950,7 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     const prom2 = prioritizer.create(
       createEventTask(2, events),
       1,
+      noInterruptionBlock,
       createEventCallbacks(2, events),
       canceller.signal,
     );
@@ -1871,12 +1971,12 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       throw new Error("sync crash");
     };
 
-    await expect(prioritizer.create(crashing, 1, callbacks, signal)).rejects.toThrow(
-      "sync crash",
-    );
+    await expect(
+      prioritizer.create(crashing, 1, noInterruptionBlock, callbacks, signal),
+    ).rejects.toThrow("sync crash");
 
     const next = vi.fn(() => Promise.resolve(2));
-    const nextProm = prioritizer.create(next, 10, callbacks, signal);
+    const nextProm = prioritizer.create(next, 10, noInterruptionBlock, callbacks, signal);
     expect(next).toHaveBeenCalledTimes(1);
     expect(await nextProm).toBe(2);
   });
@@ -1892,9 +1992,21 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
     });
     const last = vi.fn(() => Promise.resolve(3));
 
-    const firstProm = prioritizer.create(() => Promise.resolve(1), 1, callbacks, signal);
-    const crashingProm = prioritizer.create(crashing, 10, callbacks, signal);
-    const lastProm = prioritizer.create(last, 10, callbacks, signal);
+    const firstProm = prioritizer.create(
+      () => Promise.resolve(1),
+      1,
+      noInterruptionBlock,
+      callbacks,
+      signal,
+    );
+    const crashingProm = prioritizer.create(
+      crashing,
+      10,
+      noInterruptionBlock,
+      callbacks,
+      signal,
+    );
+    const lastProm = prioritizer.create(last, 10, noInterruptionBlock, callbacks, signal);
     expect(crashing).not.toHaveBeenCalled();
     expect(last).not.toHaveBeenCalled();
 

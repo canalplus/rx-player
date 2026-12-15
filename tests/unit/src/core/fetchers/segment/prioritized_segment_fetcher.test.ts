@@ -4,6 +4,7 @@ import type { ISegmentFetcher } from "../../../../../../src/core/fetchers/segmen
 import TaskPrioritizer from "../../../../../../src/core/fetchers/segment/task_prioritizer.ts";
 import { OtherError } from "../../../../../../src/errors/index.ts";
 import noop from "../../../../../../src/utils/noop.ts";
+import SharedReference from "../../../../../../src/utils/reference.ts";
 import TaskCanceller from "../../../../../../src/utils/task_canceller.ts";
 import {
   createSegment,
@@ -86,6 +87,7 @@ function startUrgentTask(scheduler: TaskPrioritizer<void>) {
   const done = scheduler.create(
     () => urgent.promise,
     1,
+    new SharedReference(false),
     { onInterrupted: noop, onComplete: noop },
     new TaskCanceller("urgent").signal,
   );
@@ -95,7 +97,7 @@ function startUrgentTask(scheduler: TaskPrioritizer<void>) {
   };
 }
 
-it("accepts chunks from an interrupted fetch while it is waiting to restart", async () => {
+it("ignores chunks and success from an interrupted fetch while waiting to restart", async () => {
   const { scheduler, request, fetcher, callbacks } = setup(5);
   const first = pendingFetch();
   fetcher.mockReturnValueOnce(first.promise);
@@ -110,12 +112,12 @@ it("accepts chunks from an interrupted fetch while it is waiting to restart", as
   firstCallbacks.onAllChunksReceived();
   first.resolve();
   await first.promise;
-  expect(callbacks.onChunk).toHaveBeenCalledExactlyOnceWith(parse);
-  expect(callbacks.onAllChunksReceived).toHaveBeenCalledOnce();
-  expect(callbacks.onComplete).toHaveBeenCalledOnce();
+  expect(callbacks.onChunk).not.toHaveBeenCalled();
+  expect(callbacks.onAllChunksReceived).not.toHaveBeenCalled();
+  expect(callbacks.onComplete).not.toHaveBeenCalled();
 
   await finishUrgentTask();
-  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
 it("forwards only the replacement fetch's callbacks once it starts", async () => {
@@ -154,7 +156,7 @@ it("forwards only the replacement fetch's callbacks once it starts", async () =>
   expect(callbacks.onComplete).toHaveBeenCalledOnce();
 });
 
-it("waits for the original fetch when restarted after all chunks were received", async () => {
+it("keeps the original fetch running after all chunks were received", async () => {
   const { scheduler, request, fetcher, callbacks } = setup(5);
   const first = pendingFetch();
   fetcher.mockReturnValueOnce(first.promise);
@@ -162,7 +164,7 @@ it("waits for the original fetch when restarted after all chunks were received",
   fetcher.mock.calls[0][1].onAllChunksReceived();
   const finishUrgentTask = startUrgentTask(scheduler);
   await Promise.resolve();
-  expect(callbacks.onInterrupted).toHaveBeenCalledOnce();
+  expect(callbacks.onInterrupted).not.toHaveBeenCalled();
   await finishUrgentTask();
   expect(fetcher).toHaveBeenCalledOnce();
   expect(callbacks.onComplete).not.toHaveBeenCalled();
