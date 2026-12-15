@@ -486,15 +486,6 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
        */
       let isEmitting = false;
 
-      const emitChunk = (
-        parsed: ISegmentParserParsedInitChunk<T> | ISegmentParserParsedMediaChunk<T>,
-      ): void => {
-        assert(parsed.segmentType === "media", "Should have loaded a media segment.");
-        isEmitting = true;
-        this.trigger("parsedMediaSegment", objectAssign({}, parsed, { segment }));
-        isEmitting = false;
-      };
-
       const continueToNextSegment = (): void => {
         const remaining = downloadQueue.getValue();
         const headIndex = arrayFindIndex(remaining, (item) => !item.segment.isInit);
@@ -565,38 +556,32 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             if (isEmitting) {
               log.warn("SF", "Reentrant onChunk, events may be out of order");
             }
-            const initTimescale = initSegmentInfoRef.getValue();
-            if (initTimescale !== undefined) {
-              try {
-                const parsed = parse(initTimescale ?? undefined);
+            // Runs synchronously if init metadata is already known.
+            initSegmentInfoRef.waitUntilDefined(
+              (initTimescale) => {
+                // When deferred, init can arrive from a cancellation callback,
+                // before the signal has finished removing these listeners.
                 if (isObsolete()) {
                   return;
                 }
-                emitChunk(parsed);
-              } catch (error) {
-                stopQueueAndEmitError(error, "SegmentQueue media processing failure");
-              }
-            } else {
-              initSegmentInfoRef.waitUntilDefined(
-                (actualTimescale) => {
-                  // Init can arrive from a cancellation callback, before the
-                  // signal has finished removing these deferred listeners.
+                try {
+                  const parsed = parse(initTimescale ?? undefined);
                   if (isObsolete()) {
                     return;
                   }
-                  try {
-                    const parsed = parse(actualTimescale ?? undefined);
-                    if (isObsolete()) {
-                      return;
-                    }
-                    emitChunk(parsed);
-                  } catch (error) {
-                    stopQueueAndEmitError(error, "SegmentQueue media processing failure");
-                  }
-                },
-                { clearSignal: canceller.signal },
-              );
-            }
+                  assert(parsed.segmentType === "media");
+                  isEmitting = true;
+                  this.trigger(
+                    "parsedMediaSegment",
+                    objectAssign({}, parsed, { segment }),
+                  );
+                  isEmitting = false;
+                } catch (error) {
+                  stopQueueAndEmitError(error, "SegmentQueue media processing failure");
+                }
+              },
+              { clearSignal: canceller.signal },
+            );
           },
 
           /** Callback called after all chunks have been sent. */
@@ -757,6 +742,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             return;
           }
           if (initSegmentInfoRef.getValue() === undefined) {
+            // XXX TODO: Shouldn't we log.warn + set `null` here through it instead?
             stopQueueAndEmitError(
               new OtherError("NONE", "Init segment request ended without chunk."),
               "SegmentQueue init segment no data",
