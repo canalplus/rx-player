@@ -169,6 +169,12 @@ export default function fetchRequest(
     err: CancellationError,
   ) {
     cancellation = err;
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
+    if (connectionTimeoutId !== undefined) {
+      clearTimeout(connectionTimeoutId);
+    }
     abortFetch();
   });
 
@@ -229,7 +235,18 @@ export default function fetchRequest(
       return readBufferAndSendEvents();
 
       async function readBufferAndSendEvents(): Promise<IFetchedStreamComplete> {
+        // `onData` can cancel before we ask for the next chunk.
+        if (cancellation !== null) {
+          throw cancellation;
+        }
         const data = await reader.read();
+        if (cancellation !== null) {
+          // NOTE: We could avoid throwing on data.done. I'm not doing it on purpose
+          // because I thought it might be a nightmare to maintain that edge case.
+          // Throwing in every cases lead to less efficiency but is much simpler
+          // behavior.
+          throw cancellation;
+        }
 
         if (!data.done && !isNullOrUndefined(data.value)) {
           size += data.value.byteLength;
