@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import log from "../../../log.ts";
 import type { CancellationSignal } from "../../../utils/task_canceller.ts";
 import type {
   ISegmentFetcher,
@@ -39,13 +40,75 @@ export default function applyPrioritizerToSegmentFetcher<TSegmentDataType>(
 ): IPrioritizedSegmentFetcher<TSegmentDataType> {
   return {
     prepareRequest(content, initialPriority, callbacks, cancelSignal) {
-      // TODO: If priority changes interrupt and restart this task after
-      // onAllChunksReceived but before the scheduler sees the result,
-      // the same segment can be downloaded again.
-      // We could avoid the second download in that particular case as we've
-      // only probably cheap synchronous things to do.
-      // This is an harder-to-maintain optimization though.
-      const task: ITaskFn<void> = (signal) => fetcher(content, callbacks, signal);
+      /**
+       * `true` once the `onAllChunksReceived` callback is called.
+       * Allows to trace when the request is basically done and there's thus no
+       * point in restarting a run.
+       */
+      let allChunksReceived = false;
+
+      /**
+       * Identifier for the last actual SegmentFetcher `run`.
+       * Here to ensure that even in extremely edge case-y circumstances (such
+       * as interrupting a request due to priority changes then quickly
+       * restarting it again due to another priority changes), we're only
+       * communicating about the last request, not two of it simultaneously.
+       */
+      let currentFetchCounter = 0;
+
+      /** `SegmentFetcher` of the run we're currently considering. */
+      let currentFetch: Promise<void>;
+
+      const task: ITaskFn<void> = (signal) => {
+        if (signal.cancellationError !== null) {
+          return Promise.reject(signal.cancellationError);
+        }
+        if (allChunksReceived) {
+          // We already forwarded onAllChunksReceived for this request. Reuse
+          // that fetch's promise so this run gets its success or failure
+          // without fetching or delivering any data again.
+          //
+          // This is here both for optimization and API simplification: a
+          // request that triggered `onAllChunksReceived` just has no point in
+          // being restarted as it was already essentially done (it can still be
+          // cancelled).
+          return currentFetch;
+        }
+
+        const fetchCounter = ++currentFetchCounter;
+        const segmentId = content.segment.id;
+        currentFetch = fetcher(
+          content,
+          {
+            onChunk(parse) {
+              if (fetchCounter !== currentFetchCounter) {
+                log.debug("SF", "Ignoring onChunk: fetch replaced", { segmentId });
+                return;
+              }
+              callbacks.onChunk(parse);
+            },
+            onAllChunksReceived() {
+              if (fetchCounter !== currentFetchCounter) {
+                log.debug("SF", "Ignoring onAllChunksReceived: fetch replaced", {
+                  segmentId,
+                });
+                return;
+              }
+              allChunksReceived = true;
+              callbacks.onAllChunksReceived();
+            },
+            onRetry(error) {
+              if (fetchCounter !== currentFetchCounter) {
+                log.debug("SF", "Ignoring onRetry: fetch replaced", { segmentId });
+                return;
+              }
+              callbacks.onRetry(error);
+            },
+          },
+          signal,
+        );
+        return currentFetch;
+      };
       let priority = initialPriority;
       let started = false;
       return {

@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest";
 import applyPrioritizer from "../../../../../../src/core/fetchers/segment/prioritized_segment_fetcher.ts";
+import type { ISegmentFetcher } from "../../../../../../src/core/fetchers/segment/segment_fetcher.ts";
 import TaskPrioritizer from "../../../../../../src/core/fetchers/segment/task_prioritizer.ts";
+import { OtherError } from "../../../../../../src/errors/index.ts";
 import noop from "../../../../../../src/utils/noop.ts";
 import TaskCanceller from "../../../../../../src/utils/task_canceller.ts";
 import {
@@ -11,13 +13,20 @@ import {
   DummyRepresentation,
 } from "../../../../mocks/manifest.ts";
 
-function setup() {
+function setup(priority = 3) {
   const scheduler = new TaskPrioritizer<void>({ prioritySteps: { high: 1, low: 5 } });
   const create = vi.spyOn(scheduler, "create");
   const updatePriority = vi.spyOn(scheduler, "updatePriority");
-  const fetcher = vi.fn(() => Promise.resolve());
+  const fetcher = vi.fn<ISegmentFetcher<unknown>>(() => Promise.resolve());
   const canceller = new TaskCanceller("test");
-  const onError = vi.fn();
+  const callbacks = {
+    onError: vi.fn(),
+    onChunk: vi.fn(),
+    onAllChunksReceived: vi.fn(),
+    onRetry: vi.fn(),
+    onComplete: vi.fn(),
+    onInterrupted: vi.fn(),
+  };
   const request = applyPrioritizer(scheduler, fetcher).prepareRequest(
     {
       adaptation: new DummyAdaptation({ type: "video" }),
@@ -27,18 +36,11 @@ function setup() {
       segment: createSegment({ id: "A" }),
       nextSegment: undefined,
     },
-    3,
-    {
-      onError,
-      onChunk: noop,
-      onAllChunksReceived: noop,
-      onRetry: noop,
-      onComplete: noop,
-      onInterrupted: noop,
-    },
+    priority,
+    callbacks,
     canceller.signal,
   );
-  return { request, create, updatePriority, fetcher, canceller, onError };
+  return { scheduler, request, create, updatePriority, fetcher, canceller, callbacks };
 }
 
 it("does not schedule until start and can reprioritize during synchronous startup", () => {
@@ -61,10 +63,112 @@ it("does not schedule until start and can reprioritize during synchronous startu
 });
 
 it("reports cancellation without fetching if cancelled before start", async () => {
-  const { request, fetcher, canceller, onError } = setup();
+  const { request, fetcher, canceller, callbacks } = setup();
   canceller.cancel("not wanted");
   request.start();
   await Promise.resolve();
-  expect(onError).toHaveBeenCalledExactlyOnceWith(canceller.signal.cancellationError);
+  expect(callbacks.onError).toHaveBeenCalledExactlyOnceWith(
+    canceller.signal.cancellationError,
+  );
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+function pendingFetch() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function startUrgentTask(scheduler: TaskPrioritizer<void>) {
+  const urgent = pendingFetch();
+  const done = scheduler.create(
+    () => urgent.promise,
+    1,
+    { onInterrupted: noop, onComplete: noop },
+    new TaskCanceller("urgent").signal,
+  );
+  return () => {
+    urgent.resolve();
+    return done;
+  };
+}
+
+it("accepts chunks from an interrupted fetch while it is waiting to restart", async () => {
+  const { scheduler, request, fetcher, callbacks } = setup(5);
+  const first = pendingFetch();
+  fetcher.mockReturnValueOnce(first.promise);
+  request.start();
+  const finishUrgentTask = startUrgentTask(scheduler);
+  await Promise.resolve();
+  expect(callbacks.onInterrupted).toHaveBeenCalledOnce();
+
+  const firstCallbacks = fetcher.mock.calls[0][1];
+  const parse = vi.fn();
+  firstCallbacks.onChunk(parse);
+  firstCallbacks.onAllChunksReceived();
+  first.resolve();
+  await first.promise;
+  expect(callbacks.onChunk).toHaveBeenCalledExactlyOnceWith(parse);
+  expect(callbacks.onAllChunksReceived).toHaveBeenCalledOnce();
+  expect(callbacks.onComplete).toHaveBeenCalledOnce();
+
+  await finishUrgentTask();
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("forwards only the replacement fetch's callbacks once it starts", async () => {
+  const { scheduler, request, fetcher, callbacks } = setup(5);
+  const first = pendingFetch();
+  const second = pendingFetch();
+  fetcher.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  request.start();
+  const finishUrgentTask = startUrgentTask(scheduler);
+  await Promise.resolve();
+  await finishUrgentTask();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+
+  const firstCallbacks = fetcher.mock.calls[0][1];
+  const secondCallbacks = fetcher.mock.calls[1][1];
+  const error = new OtherError("NONE", "retry");
+  const parse = vi.fn();
+  firstCallbacks.onRetry(error);
+  firstCallbacks.onChunk(parse);
+  firstCallbacks.onAllChunksReceived();
+  first.resolve();
+  await first.promise;
+  expect(callbacks.onRetry).not.toHaveBeenCalled();
+  expect(callbacks.onChunk).not.toHaveBeenCalled();
+  expect(callbacks.onAllChunksReceived).not.toHaveBeenCalled();
+  expect(callbacks.onComplete).not.toHaveBeenCalled();
+
+  secondCallbacks.onRetry(error);
+  secondCallbacks.onChunk(parse);
+  secondCallbacks.onAllChunksReceived();
+  second.resolve();
+  await second.promise;
+  expect(callbacks.onRetry).toHaveBeenCalledExactlyOnceWith(error);
+  expect(callbacks.onChunk).toHaveBeenCalledExactlyOnceWith(parse);
+  expect(callbacks.onAllChunksReceived).toHaveBeenCalledOnce();
+  expect(callbacks.onComplete).toHaveBeenCalledOnce();
+});
+
+it("waits for the original fetch when restarted after all chunks were received", async () => {
+  const { scheduler, request, fetcher, callbacks } = setup(5);
+  const first = pendingFetch();
+  fetcher.mockReturnValueOnce(first.promise);
+  request.start();
+  fetcher.mock.calls[0][1].onAllChunksReceived();
+  const finishUrgentTask = startUrgentTask(scheduler);
+  await Promise.resolve();
+  expect(callbacks.onInterrupted).toHaveBeenCalledOnce();
+  await finishUrgentTask();
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(callbacks.onComplete).not.toHaveBeenCalled();
+
+  first.resolve();
+  await first.promise;
+  expect(callbacks.onAllChunksReceived).toHaveBeenCalledOnce();
+  expect(callbacks.onComplete).toHaveBeenCalledOnce();
 });

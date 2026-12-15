@@ -867,14 +867,14 @@ export interface ISegmentQueueEvent<T> {
    * It can now be pushed to its corresponding buffer. Note that there might be
    * multiple `IParsedSegmentEvent` for a single segment, if that segment is
    * divided into multiple decodable chunks.
-   * You will know that all `IParsedSegmentEvent` have been loaded for a given
-   * segment once you received the corresponding event.
+   * A priority restart may repeat earlier chunks before `fullyLoadedSegment`.
    */
   parsedMediaSegment: IParsedSegmentPayload<T>;
   /**
    * Notify that a media or initialization segment's data has been
    * fully-communicated through the corresponding `parsedMediaSegment` or
-   * parsedInitSegment` event(s).
+   * `parsedInitSegment` event(s). This event is sent at most once per request,
+   * after the last parsed chunk for that request.
    *
    * Note that this event only indicates that you should now have received all
    * data from that segment. Left processing linked to its request might still
@@ -888,11 +888,6 @@ export interface ISegmentQueueEvent<T> {
    * Dispatching a new queue on this event has (voluntarily) tolerant semantics;
    * having that same segment at the top won't load it again, and not having it
    * won't interrupt the request's termination.
-   *
-   * Also note that under some rare priority-reordering situation, the same
-   * segment might be reloaded again from scratch by the `SegmentQueue` even if
-   * it already sent that event, in which case, the usual events (including this
-   * one) will also be sent again.
    */
   fullyLoadedSegment: ISegment;
   /**
