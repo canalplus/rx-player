@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import SegmentQueue from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
+import type { IPrioritizedSegmentFetcher } from "../../../../../../src/core/fetchers/segment/prioritized_segment_fetcher.ts";
 import type { ISegmentQueueContext } from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
+import SegmentQueue from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
 import noop from "../../../../../../src/utils/noop.ts";
 import SharedReference from "../../../../../../src/utils/reference.ts";
 import type { CancellationSignal } from "../../../../../../src/utils/task_canceller.ts";
@@ -8,6 +9,8 @@ import type { CancellationSignal } from "../../../../../../src/utils/task_cancel
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
+
+type PrepareArgs = Parameters<IPrioritizedSegmentFetcher<unknown>["prepareRequest"]>;
 
 const { mockLog, mockCreateRequest, mockUpdatePriority } = vi.hoisted(() => {
   return {
@@ -17,7 +20,7 @@ const { mockLog, mockCreateRequest, mockUpdatePriority } = vi.hoisted(() => {
       warn: vi.fn(),
       error: vi.fn(),
     },
-    mockCreateRequest: vi.fn(),
+    mockCreateRequest: vi.fn<(...args: PrepareArgs) => Promise<void>>(),
     mockUpdatePriority: vi.fn(),
   };
 });
@@ -39,14 +42,15 @@ function makeContent(type = "video"): ISegmentQueueContext {
   };
 }
 
-/**
- * Build a fake IPrioritizedSegmentFetcher whose `createRequest` delegates to
- * the shared `mockCreateRequest` spy and returns a controllable Promise.
- */
-function makeSegmentFetcher() {
+/** Only starting the prepared request invokes the simulated fetcher. */
+function makeSegmentFetcher(): IPrioritizedSegmentFetcher<unknown> {
   return {
-    createRequest: mockCreateRequest,
-    updatePriority: mockUpdatePriority,
+    prepareRequest: (...args) => ({
+      start: () => {
+        mockCreateRequest(...args).catch(args[2].onError);
+      },
+      updatePriority: (priority) => mockUpdatePriority(args[0], priority),
+    }),
   };
 }
 
@@ -86,6 +90,44 @@ describe("SegmentQueue", () => {
   afterEach(() => {
     vi.resetAllMocks();
   });
+
+  it.each(["init", "media"] as const)(
+    "owns the %s request before synchronous startup callbacks",
+    (kind) => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const isInit = kind === "init";
+      const wanted = queue.resetForContent(makeContent(), isInit, undefined);
+      const segment = makeSegment(isInit ? "I" : "M") as any;
+      const current = () =>
+        isInit ? queue.getRequestedInitSegment() : queue.getRequestedMediaSegment();
+      const update = (priority: number) => {
+        const item = { segment, priority };
+        wanted.setValue({
+          initSegment: isInit ? item : null,
+          segmentQueue: isInit ? [] : [item],
+        });
+      };
+      let duringStart;
+      mockCreateRequest.mockImplementationOnce((_ctx, _priority, callbacks) => {
+        duringStart = current();
+        update(2);
+        wanted.setValue({ initSegment: null, segmentQueue: [] });
+        update(3);
+        callbacks.onComplete(); // The cancelled request must not clear its replacement.
+        return Promise.resolve();
+      });
+      update(1);
+      expect(duringStart).toBe(segment);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      expect(mockUpdatePriority).toHaveBeenCalledExactlyOnceWith(
+        mockCreateRequest.mock.calls[0][0],
+        2,
+      );
+      expect(mockCreateRequest.mock.calls[0][3].isCancelled()).toBe(true);
+      expect(mockCreateRequest.mock.calls[1][3].isCancelled()).toBe(false);
+      expect(current()).toBe(segment);
+    },
+  );
 
   describe("constructor / initial state", () => {
     it("initialises with no pending requests", () => {
@@ -634,7 +676,7 @@ describe("SegmentQueue", () => {
     expect(onError).toHaveBeenCalledExactlyOnceWith(parseError);
     expect(onParsedInit).not.toHaveBeenCalled();
     expect(onFullyLoaded).not.toHaveBeenCalled();
-    const signal = mockCreateRequest.mock.calls[0][3] as CancellationSignal;
+    const signal = mockCreateRequest.mock.calls[0][3];
     expect(signal.isCancelled()).toBe(true);
   });
 
@@ -672,7 +714,7 @@ describe("SegmentQueue", () => {
 
     expect(onError).not.toHaveBeenCalled();
     expect(queue.getRequestedMediaSegment()).toBe(nextMedia);
-    const nextMediaSignal = mockCreateRequest.mock.calls[2][3] as CancellationSignal;
+    const nextMediaSignal = mockCreateRequest.mock.calls[2][3];
     expect(nextMediaSignal.isCancelled()).toBe(false);
   });
 
@@ -725,7 +767,7 @@ describe("SegmentQueue", () => {
         segmentQueue: type === "media" ? [initial] : [],
       });
       const callbacks = captureRequestCallbacks(0);
-      const signal = mockCreateRequest.mock.calls[0][3] as CancellationSignal;
+      const signal = mockCreateRequest.mock.calls[0][3];
       // Listeners run in reverse registration order: the signal is cancelled,
       // but the queue's listener has not updated its completion flag yet.
       signal.register(() => {
