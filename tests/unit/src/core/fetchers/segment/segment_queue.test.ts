@@ -1751,6 +1751,30 @@ describe("SegmentQueue", () => {
   });
 
   describe("media segment waiting on init metadata", () => {
+    it("releases waiting media when init completes without a chunk", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const media = makeMediaSegment("media");
+      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const parse = vi.fn(() => makeMediaChunk());
+      const ended = vi.fn();
+      queue.addEventListener("segmentRequestEnded", ended);
+      wanted.setValue([{ segment: media, priority: 1 }]);
+
+      const mediaCallbacks = captureRequestCallbacks(0);
+      mediaCallbacks.onChunk(parse);
+      mediaCallbacks.onAllChunksReceived();
+      mediaCallbacks.onComplete();
+      expect(parse).not.toHaveBeenCalled();
+
+      const initCallbacks = captureRequestCallbacks(1);
+      initCallbacks.onAllChunksReceived();
+      initCallbacks.onComplete();
+      expect(mockLog.warn).toHaveBeenCalledOnce();
+      expect(parse).toHaveBeenCalledWith(undefined);
+      expect(ended.mock.calls).toEqual([[media], [init]]);
+    });
+
     it("delays parsedMediaSegment until init timescale is known", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const downloadQueue = queue.resetForContent(

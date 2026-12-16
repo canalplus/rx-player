@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { OtherError } from "../../../errors/index.ts";
 import log from "../../../log.ts";
 import type {
   IManifest,
@@ -617,12 +616,12 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               return;
             }
             if (contentInfo.mediaSegmentRequest !== pendingRequest) {
-              // XXX TODO: why is this second check needed? Security?
+              // This request is no longer current. If the queue is still waiting for init
+              // to parse its chunks, preserve those callbacks. Otherwise, cancel them.
               if (
                 contentInfo.mediaAwaitingInit === null ||
                 contentInfo.mediaAwaitingInit.canceller !== canceller
               ) {
-                // XXX TODO: The message is false? The cancelled one is obsolete, not the ended?
                 canceller.cancel("Obsolete media request ended");
               }
               return;
@@ -742,12 +741,11 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             return;
           }
           if (initSegmentInfoRef.getValue() === undefined) {
-            // XXX TODO: Shouldn't we log.warn + set `null` here through it instead?
-            stopQueueAndEmitError(
-              new OtherError("NONE", "Init segment request ended without chunk."),
-              "SegmentQueue init segment no data",
-            );
-            return;
+            log.warn("SF", "Init request completed without a chunk.");
+            initSegmentInfoRef.setValue(null);
+            if (isObsolete()) {
+              return;
+            }
           }
           contentInfo.initSegmentRequest = null;
           contentInfo.initSegmentLoaded = pendingRequest.fullyLoadedSegmentEmitted;
@@ -852,17 +850,15 @@ export interface ISegmentQueueEvent<T> {
    *
    * Only sent if an initialization segment exists (when the `initSegment` option
    * has been set).
-   * In that case, an `IParsedInitSegmentEvent` will always be sent before any
-   * `IParsedSegmentEvent` event is sent.
+   * If the init request completes without a chunk, this event is skipped.
    */
   parsedInitSegment: IParsedInitSegmentPayload<T>;
   /**
    * Notify that a media chunk (decodable sub-part of a media segment) has been
    * loaded and parsed.
    *
-   * If an initialization segment exists (when the `initSegment` option has
-   * been set), an `IParsedSegmentEvent` will always be sent AFTER the
-   * `IParsedInitSegmentEvent` event.
+   * With a configured init segment, media is emitted after the first
+   * `parsedInitSegment` event or after init completes without a chunk.
    *
    * It can now be pushed to its corresponding buffer. Note that there might be
    * multiple `IParsedSegmentEvent` for a single segment, if that segment is
