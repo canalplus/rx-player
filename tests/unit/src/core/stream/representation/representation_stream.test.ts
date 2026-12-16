@@ -36,17 +36,19 @@ function makeBufferStatus(neededSegments: Array<{ segment: unknown; priority: nu
  * initialization segment, and return what the tests need to control it.
  * @param {boolean} indexInitialized - Whether the Representation's index is
  * already initialized.
+ * @param {number} periodStart - Start of the Period in seconds.
  */
-function startRepresentationStream(indexInitialized: boolean) {
+function startRepresentationStream(indexInitialized: boolean, periodStart = 0) {
+  const updatePriority = vi.fn<(priority: number) => void>();
   const prepareRequest = vi.fn<IPrioritizedSegmentFetcher<unknown>["prepareRequest"]>(
-    () => ({ start: noop, updatePriority: noop }),
+    () => ({ start: noop, updatePriority }),
   );
   const segmentQueue = new SegmentQueue({ prepareRequest }, new SharedReference(false));
   const initSegment = createSegment({ id: "init", isInit: true });
   let initialized = indexInitialized;
   const content = {
     adaptation: { type: "video" },
-    period: { start: 0 },
+    period: { start: periodStart },
     manifest: { addEventListener: noop },
     representation: {
       getMimeTypeString: () => "video/mp4",
@@ -60,7 +62,7 @@ function startRepresentationStream(indexInitialized: boolean) {
       },
     },
   };
-  const observation = new SharedReference({ position: { getWanted: () => 0 } });
+  const observation = new SharedReference({ position: { getWanted: (): number => 0 } });
   const signalSegmentComplete = vi.fn().mockResolvedValue(undefined);
   const terminate = new SharedReference<ITerminationOrder | null>(null);
   const bufferGoal = new SharedReference(10);
@@ -70,7 +72,7 @@ function startRepresentationStream(indexInitialized: boolean) {
     {
       content: content as unknown as Args["content"],
       playbackObserver: {
-        listen: noop,
+        listen: observation.onUpdate.bind(observation),
         getReference: () => observation,
       } as unknown as Args["playbackObserver"],
       segmentSink: { signalSegmentComplete } as unknown as Args["segmentSink"],
@@ -98,6 +100,8 @@ function startRepresentationStream(indexInitialized: boolean) {
   );
   return {
     prepareRequest,
+    updatePriority,
+    observation,
     segmentQueue,
     initSegment,
     signalSegmentComplete,
@@ -134,6 +138,20 @@ function makeParsedMediaChunk() {
 describe("RepresentationStream", () => {
   afterEach(() => {
     vi.resetAllMocks();
+  });
+
+  it("promotes a pending init-only request when playback reaches its Period", () => {
+    mockGetBufferStatus.mockReturnValue(makeBufferStatus([]));
+    const { prepareRequest, updatePriority, observation } = startRepresentationStream(
+      false,
+      30,
+    );
+    expect(prepareRequest.mock.calls[0][1]).toBeGreaterThan(0);
+
+    observation.setValue({ position: { getWanted: () => 30 } });
+
+    expect(updatePriority).toHaveBeenCalledWith(0);
+    expect(prepareRequest).toHaveBeenCalledTimes(1);
   });
 
   it("waits for the only pending init request to end before non-urgent termination", () => {
