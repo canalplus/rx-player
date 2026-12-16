@@ -6,21 +6,21 @@ import type {
   IRequestEndCallbackPayload,
   IRequestProgressCallbackPayload,
 } from "../../../../../../src/core/adaptive/index.ts";
-import type CmcdDataBuilder from "../../../../../../src/core/cmcd/index.ts";
-import type CdnPrioritizer from "../../../../../../src/core/fetchers/cdn_prioritizer.ts";
+import CmcdDataBuilder from "../../../../../../src/core/cmcd/index.ts";
 import createSegmentFetcher, {
   getSegmentFetcherRequestOptions,
 } from "../../../../../../src/core/fetchers/segment/segment_fetcher.ts";
 import type {
   ISegmentFetcherArguments,
+  ISegmentFetcherCallbacks,
   ISegmentLoaderContent,
 } from "../../../../../../src/core/fetchers/segment/segment_fetcher.ts";
 import type {
   IParsedInitSegmentPayload,
   IParsedSegmentPayload,
 } from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
-import type { IBackoffSettings } from "../../../../../../src/core/fetchers/utils/schedule_request.ts";
-import type { ICdnMetadata } from "../../../../../../src/parsers/manifest/index.ts";
+import type { scheduleRequestWithCdns } from "../../../../../../src/core/fetchers/utils/schedule_request.ts";
+import type { ICmcdQueryPayload } from "../../../../../../src/public_types.ts";
 import type {
   ISegmentLoader,
   ISegmentLoaderCallbacks,
@@ -29,40 +29,35 @@ import type {
   ISegmentParser,
 } from "../../../../../../src/transports/index.ts";
 import sleep from "../../../../../../src/utils/sleep.ts";
-import type { CancellationSignal } from "../../../../../../src/utils/task_canceller.ts";
 import TaskCanceller, {
   CancellationError,
 } from "../../../../../../src/utils/task_canceller.ts";
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
+import {
+  createSegment,
+  DummyAdaptation,
+  DummyManifest,
+  DummyPeriod,
+  DummyRepresentation,
+} from "../../../../mocks/manifest.ts";
 
 const mockGetCurrent = vi.hoisted(() => vi.fn());
 const mockFormatError = vi.hoisted(() => vi.fn((err: unknown) => err));
 const mockLog = vi.hoisted(() => ({
   debug: vi.fn(),
+  warn: vi.fn(),
 }));
 const mockGetLoggableSegmentId = vi.hoisted(() => vi.fn(() => "seg-id"));
 const mockGetTimestamp = vi.hoisted(() => vi.fn(() => 1000));
-const mockScheduleRequestWithCdns = vi.hoisted(() => {
-  return vi.fn(
-    (
-      cdns: ICdnMetadata[] | null,
-      _cdnPrioritizer: CdnPrioritizer | null,
-      performRequest: (
-        cdn: ICdnMetadata | null,
-        cancellationSignal: CancellationSignal,
-      ) => Promise<ReturnType<ISegmentLoader<ArrayBuffer>>>,
-      _options: IBackoffSettings,
-      globalCancellationSignal: CancellationSignal,
-    ): Promise<ReturnType<ISegmentLoader<ArrayBuffer>>> => {
+const mockScheduleRequestWithCdns = vi.hoisted(() =>
+  vi.fn<typeof scheduleRequestWithCdns<Awaited<ReturnType<ISegmentLoader<ArrayBuffer>>>>>(
+    (cdns, _cdnPrioritizer, performRequest, _options, globalCancellationSignal) => {
       if (globalCancellationSignal.isCancelled()) {
         return Promise.reject(globalCancellationSignal.cancellationError);
       }
       return performRequest(cdns?.[0] ?? null, new TaskCanceller("test task").signal);
     },
-  );
-});
+  ),
+);
 const mockErrorSelector = vi.hoisted(() => vi.fn((err: unknown) => err));
 const mockInitializationSegmentCacheGet = vi.hoisted(() => vi.fn((): unknown => null));
 const mockInitializationSegmentCacheAdd = vi.hoisted(() => vi.fn());
@@ -107,17 +102,17 @@ vi.mock("../../../../../../src/utils/object_assign", () => ({
 
 function makeContent(): ISegmentLoaderContent {
   return {
-    manifest: { isLive: false, publishTime: 123 },
-    period: { start: 0, end: 100 },
-    adaptation: { type: "video", language: "fr" },
-    representation: {
+    manifest: new DummyManifest({ publishTime: 123 }),
+    period: new DummyPeriod({ end: 100 }),
+    adaptation: new DummyAdaptation({ language: "fr" }),
+    representation: new DummyRepresentation({
       mimeType: "video/mp4",
-      codecs: ["avc1"],
-      cdnMetadata: [{ url: "http://cdn1.test" }],
-    },
-    segment: { id: "seg1" },
+      baseCodecs: ["avc1"],
+      cdnMetadata: [{ baseUrl: "http://cdn1.test" }],
+    }),
+    segment: createSegment({ id: "seg1" }),
     nextSegment: undefined,
-  } as any;
+  };
 }
 
 function makeParsed(
@@ -130,7 +125,7 @@ function makeParsed(
       initializationData: new Uint8Array([5, 6, 8]).buffer,
       protectionData: [],
       initializationDataSize: 3,
-      segment: {} as any,
+      segment: createSegment({ isInit: true }),
     };
   }
   return {
@@ -144,7 +139,7 @@ function makeParsed(
     chunkOffset: 0,
     chunkSize: 3,
     chunkData: new Uint8Array([7, 7, 7]).buffer,
-    segment: {} as any,
+    segment: createSegment(),
   };
 }
 
@@ -232,7 +227,7 @@ describe("createSegmentFetcher", () => {
       const pipeline = makePipeline(parsed);
       args.pipeline = pipeline;
       const fetchSegment = createSegmentFetcher(args);
-      const onChunk = vi.fn();
+      const onChunk = vi.fn<ISegmentFetcherCallbacks<ArrayBuffer>["onChunk"]>();
       const onAllChunksReceived = vi.fn();
       const signal = new TaskCanceller("test run").signal;
 
@@ -335,8 +330,8 @@ describe("createSegmentFetcher", () => {
         signal,
       );
 
-      expect(args.eventListeners.onRequestEnd).toHaveBeenCalledWith(
-        expect.objectContaining({ id: expect.any(String) }),
+      expect(typeof args.eventListeners.onRequestEnd?.mock.calls[0]?.[0].id).toBe(
+        "string",
       );
     });
 
@@ -373,7 +368,7 @@ describe("createSegmentFetcher", () => {
       const args = makeDefaultSegmentFetcherArgs();
       args.pipeline = pipeline;
       const fetchSegment = createSegmentFetcher(args);
-      const onChunk = vi.fn();
+      const onChunk = vi.fn<ISegmentFetcherCallbacks<ArrayBuffer>["onChunk"]>();
       const signal = new TaskCanceller("test run").signal;
 
       await fetchSegment(
@@ -395,14 +390,7 @@ describe("createSegmentFetcher", () => {
       const createdResult = makeCreatedResult();
       const pipeline = makePipeline(makeParsed(), createdResult);
       pipeline.loadSegment.mockResolvedValue(createdResult);
-      mockScheduleRequestWithCdns.mockImplementation(() => {
-        return new Promise<Promise<ISegmentLoaderResultSegmentCreated<ArrayBuffer>>>(
-          (res) => {
-            const response = Promise.resolve(createdResult);
-            res(response);
-          },
-        );
-      });
+      mockScheduleRequestWithCdns.mockResolvedValue(createdResult);
 
       const args = makeDefaultSegmentFetcherArgs();
       args.pipeline = pipeline;
@@ -537,6 +525,46 @@ describe("createSegmentFetcher", () => {
       // 2 from onNewChunk + 1 from the final loaded data
       expect(onChunk).toHaveBeenCalledTimes(3);
     });
+
+    it("does not let an onChunk error reach the loader", async () => {
+      const args = makeDefaultSegmentFetcherArgs();
+      let loaderCallbackError: unknown;
+      args.pipeline.loadSegment.mockImplementation(
+        async (
+          _cdn: unknown,
+          _ctx: unknown,
+          _opts: unknown,
+          _sig: unknown,
+          callbacks: ISegmentLoaderCallbacks<ArrayBuffer>,
+        ) => {
+          try {
+            callbacks.onNewChunk(new Uint8Array([1, 2, 3]).buffer);
+          } catch (err) {
+            loaderCallbackError = err;
+          }
+          return makeLoadedResult();
+        },
+      );
+      const fetchSegment = createSegmentFetcher(args);
+      const chunkError = new Error("Cannot handle the chunk");
+      const onChunk = vi.fn(() => {
+        throw chunkError;
+      });
+
+      await fetchSegment(
+        makeContent(),
+        { onChunk, onAllChunksReceived: vi.fn(), onRetry: vi.fn() },
+        new TaskCanceller("test run").signal,
+      );
+
+      expect(loaderCallbackError).toBeUndefined();
+      expect(onChunk).toHaveBeenCalledTimes(2);
+      expect(mockLog.warn).toHaveBeenCalledWith(
+        "SF",
+        "Error in chunk handling",
+        chunkError,
+      );
+    });
   });
 
   describe("error handling", () => {
@@ -556,8 +584,8 @@ describe("createSegmentFetcher", () => {
         ),
       ).rejects.toThrow("Network error");
 
-      expect(args.eventListeners.onRequestEnd).toHaveBeenCalledWith(
-        expect.objectContaining({ id: expect.any(String) }),
+      expect(typeof args.eventListeners.onRequestEnd?.mock.calls[0]?.[0].id).toBe(
+        "string",
       );
     });
 
@@ -587,13 +615,7 @@ describe("createSegmentFetcher", () => {
 
       // scheduleRequestWithCdns calls onRetry then succeeds
       mockScheduleRequestWithCdns.mockImplementation(
-        async (
-          _cdns: unknown,
-          _prio: unknown,
-          // TODO: Why did I not succeed to define this?
-          performRequest: any,
-          opts: IBackoffSettings,
-        ) => {
+        (_cdns, _prio, performRequest, opts) => {
           opts.onRetry(retryError);
           return performRequest(null, new TaskCanceller("test task").signal);
         },
@@ -626,7 +648,7 @@ describe("createSegmentFetcher", () => {
       const args = makeDefaultSegmentFetcherArgs();
       args.pipeline = pipeline;
       const fetchSegment = createSegmentFetcher(args);
-      const onChunk = vi.fn();
+      const onChunk = vi.fn<ISegmentFetcherCallbacks<ArrayBuffer>["onChunk"]>();
       const signal = new TaskCanceller("test run").signal;
 
       await fetchSegment(
@@ -691,10 +713,16 @@ describe("createSegmentFetcher", () => {
 
   describe("CMCD integration", () => {
     it("passes cmcd payload to loadSegment when cmcdDataBuilder is set", async () => {
-      const cmcdPayload = { sessionId: "abc" };
-      const cmcdDataBuilder: CmcdDataBuilder = {
-        getCmcdDataForSegmentRequest: vi.fn().mockReturnValue(cmcdPayload),
-      } as any;
+      const cmcdPayload: ICmcdQueryPayload = {
+        type: "query",
+        value: [["CMCD", 'sid="abc"']],
+      };
+      const cmcdDataBuilder = new CmcdDataBuilder({
+        sessionId: "abc",
+        contentId: "test",
+      });
+      const getCmcdData = vi.spyOn(cmcdDataBuilder, "getCmcdDataForSegmentRequest");
+      getCmcdData.mockReturnValue(cmcdPayload);
 
       const args = makeDefaultSegmentFetcherArgs();
       args.cmcdDataBuilder = cmcdDataBuilder;
@@ -707,8 +735,8 @@ describe("createSegmentFetcher", () => {
         signal,
       );
 
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      expect(cmcdDataBuilder.getCmcdDataForSegmentRequest).toHaveBeenCalled();
+      expect(getCmcdData).toHaveBeenCalled();
+      expect(args.pipeline.loadSegment.mock.calls[0][2].cmcdPayload).toBe(cmcdPayload);
     });
   });
 
