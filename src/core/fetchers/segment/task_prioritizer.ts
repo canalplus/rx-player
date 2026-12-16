@@ -2,6 +2,7 @@ import log from "../../../log.ts";
 import arrayFind from "../../../utils/array_find.ts";
 import arrayFindIndex from "../../../utils/array_find_index.ts";
 import createCancellablePromise from "../../../utils/create_cancellable_promise.ts";
+import queueMicrotask from "../../../utils/queue_microtask.ts";
 import type { IReadOnlySharedReference } from "../../../utils/reference.ts";
 import type { CancellationSignal } from "../../../utils/task_canceller.ts";
 import TaskCanceller from "../../../utils/task_canceller.ts";
@@ -25,6 +26,8 @@ export default class TaskPrioritizer<T> {
   private _waitingQueue: Array<IPrioritizerTask<T>>;
   /** Tasks currently pending.  */
   private _pendingTasks: Array<IPrioritizerTask<T>>;
+  /** Allows to group interruption scheduling together. */
+  private _hasInterruptionScheduled: boolean;
   /** @see IPrioritizerPrioritySteps */
   private _prioritySteps: IPrioritizerPrioritySteps;
 
@@ -33,6 +36,7 @@ export default class TaskPrioritizer<T> {
    */
   constructor({ prioritySteps }: IPrioritizerOptions) {
     this._minPendingPriority = null;
+    this._hasInterruptionScheduled = false;
     this._waitingQueue = [];
     this._pendingTasks = [];
     this._prioritySteps = prioritySteps;
@@ -159,7 +163,7 @@ export default class TaskPrioritizer<T> {
       } else {
         // We can start the task right away
         newTask.trigger();
-        this._interruptCancellableTasks();
+        this._scheduleInterruptionCheck();
       }
 
       return () => this._endTask(newTask);
@@ -215,7 +219,7 @@ export default class TaskPrioritizer<T> {
       }
 
       this._findAndRunWaitingQueueTask(waitingQueueIndex);
-      this._interruptCancellableTasks();
+      this._scheduleInterruptionCheck();
       return;
     }
     const pendingTasksIndex = _findTaskIndex(promise, this._pendingTasks);
@@ -247,7 +251,7 @@ export default class TaskPrioritizer<T> {
       this._loopThroughWaitingQueue();
     }
 
-    this._interruptCancellableTasks();
+    this._scheduleInterruptionCheck();
   }
 
   /**
@@ -283,22 +287,38 @@ export default class TaskPrioritizer<T> {
     }
   }
 
-  /** Interrupt eligible low-priority tasks while urgent work is still pending. */
-  private _interruptCancellableTasks(): void {
-    // Interrupting one task can change priorities or cancel the last urgent task.
-    while (this._isRunningHighPriorityTasks()) {
-      const task = arrayFind(
-        this._pendingTasks,
-        (pending) =>
-          !pending.hasEnded &&
-          pending.priority >= this._prioritySteps.low &&
-          !pending.interruptWindowEnded.getValue(),
-      );
-      if (task === undefined) {
-        return;
-      }
-      this._interruptPendingTask(task);
+  /**
+   * Starting an urgent task can happen immediately. Interrupting another run
+   * sends a cancellation signal that we cannot take back, even if the very
+   * next call raises that task's priority.
+   *
+   * Defer that decision by one microtask. By then the low-priority task may
+   * have been promoted, or the urgent task may have ended. One pending check
+   * is enough because it reads the running tasks and their priorities when
+   * it executes.
+   */
+  private _scheduleInterruptionCheck(): void {
+    if (this._hasInterruptionScheduled || !this._isRunningHighPriorityTasks()) {
+      return;
     }
+    this._hasInterruptionScheduled = true;
+    queueMicrotask(() => {
+      this._hasInterruptionScheduled = false;
+      // Interrupting one task can change priorities or cancel the last urgent task.
+      while (this._isRunningHighPriorityTasks()) {
+        const task = arrayFind(
+          this._pendingTasks,
+          (pending) =>
+            !pending.hasEnded &&
+            pending.priority >= this._prioritySteps.low &&
+            !pending.interruptWindowEnded.getValue(),
+        );
+        if (task === undefined) {
+          return;
+        }
+        this._interruptPendingTask(task);
+      }
+    });
   }
 
   /**
