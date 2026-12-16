@@ -27,6 +27,8 @@ import type {
   ISegmentParserParsedInitChunk,
   ISegmentParserParsedMediaChunk,
 } from "../../../transports/index.ts";
+import arrayFind from "../../../utils/array_find.ts";
+import arrayFindIndex from "../../../utils/array_find_index.ts";
 import assert from "../../../utils/assert.ts";
 import EventEmitter from "../../../utils/event_emitter.ts";
 import noop from "../../../utils/noop.ts";
@@ -128,59 +130,51 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    *
    * @param {Object} content - The context of the Representation you want to
    * load segments for.
-   * @param {boolean} hasInitSegment - Declare that an initialization segment
-   * will need to be downloaded.
-   *
-   * A `SegmentQueue` ALWAYS wait for the initialization segment to be
-   * loaded and parsed before parsing a media segment.
-   *
-   * In cases where no initialization segment exist, this would lead to the
-   * `SegmentQueue` waiting indefinitely for it.
-   *
-   * By setting that value to `false`, you anounce to the `SegmentQueue`
-   * that it should not wait for an initialization segment before parsing a
-   * media segment.
+   * @param {Object|null} initSegment - Declare the optional initialization
+   * segment that is needed before communicating any media segment.
+   * A `SegmentQueue` ALWAYS wait for the initialization segment to have been
+   * loaded and parsed at least once before communicating a media segment,
+   * unless if set to `null`.
    * @param {string | undefined} reason - Human-inspectable reason behind the
    * reset. Used for debugging matters, especially for debug log
    * inspection.
-   * @returns {Object} - `SharedReference` on which the queue of segment for
-   * that content can be communicated and updated. See type for more
-   * information.
+   * @returns {Object} - Reference to the wanted segments. The first media
+   * segment determines the priority of init, if still needed. With no wanted
+   * media, include the configured init segment to request it on its own.
+   * Always update it through `setValue` with a new array: modifying the
+   * current array in place is not supported.
    */
   public resetForContent(
     content: ISegmentQueueContext,
-    hasInitSegment: boolean,
+    initSegment: ISegment | null,
     reason: string | undefined,
-  ): SharedReference<ISegmentQueueItem> {
+  ): SharedReference<IQueuedSegment[]> {
     const previousContentInfo = this._currentContentInfo;
     this._currentContentInfo = null;
     previousContentInfo?.currentCanceller.cancel(reason ?? "SegmentQueue reset");
     if (this._currentContentInfo !== null) {
       // A cancellation callback called `resetForContent` again. That later
       // call wins: this one is superseded right away.
-      const supersededQueue = new SharedReference<ISegmentQueueItem>({
-        initSegment: null,
-        segmentQueue: [],
-      });
+      const supersededQueue = new SharedReference<IQueuedSegment[]>([]);
       supersededQueue.finish();
       return supersededQueue;
     }
-    const downloadQueue = new SharedReference<ISegmentQueueItem>({
-      initSegment: null,
-      segmentQueue: [],
-    });
+    const downloadQueue = new SharedReference<IQueuedSegment[]>([]);
     const currentCanceller = new TaskCanceller("SegmentQueue " + content.adaptation.type);
     currentCanceller.signal.register(() => {
       downloadQueue.finish();
     });
     const currentContentInfo: ISegmentQueueContentInfo = {
       content,
+      initSegment,
       downloadQueue,
-      initSegmentInfoRef: hasInitSegment
-        ? new SharedReference<number | undefined | null>(undefined)
-        : new SharedReference<number | undefined | null>(null),
+      initSegmentInfoRef:
+        initSegment !== null
+          ? new SharedReference<number | undefined | null>(undefined)
+          : new SharedReference<number | undefined | null>(null),
       currentCanceller,
       initSegmentRequest: null,
+      initSegmentLoaded: false,
       mediaSegmentRequest: null,
       mediaAwaitingInit: null,
     };
@@ -219,7 +213,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       (queue) => {
         const cnt = ++downloadQueueCounter;
         const hasNewerUpdate = () => cnt !== downloadQueueCounter;
-        const firstMedia = queue.segmentQueue[0];
+        const firstMedia = arrayFind(queue, ({ segment }) => !segment.isInit);
         this._handleMediaQueueUpdate(currentContentInfo, firstMedia, hasNewerUpdate);
         if (!hasNewerUpdate() && !currentCanceller.isUsed()) {
           this._handleInitQueueUpdate(currentContentInfo, queue);
@@ -351,31 +345,32 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 
   private _handleInitQueueUpdate(
     currentContentInfo: ISegmentQueueContentInfo,
-    next: ISegmentQueueItem,
+    next: IQueuedSegment[],
   ): void {
-    const { content, initSegmentRequest } = currentContentInfo;
-    if (initSegmentRequest?.fullyLoadedSegmentEmitted === true) {
+    const { initSegment, initSegmentLoaded, initSegmentRequest } = currentContentInfo;
+    if (
+      initSegment === null ||
+      initSegmentLoaded ||
+      (initSegmentRequest !== null && initSegmentRequest.fullyLoadedSegmentEmitted)
+    ) {
       return;
     }
-    if (next.initSegment !== null && initSegmentRequest !== null) {
-      if (next.initSegment.priority !== initSegmentRequest.priority) {
-        initSegmentRequest.priority = next.initSegment.priority;
-        initSegmentRequest.request.updatePriority(next.initSegment.priority);
+    const mediaPriority = arrayFind(next, ({ segment }) => !segment.isInit)?.priority;
+    if (initSegmentRequest !== null) {
+      if (mediaPriority !== undefined && mediaPriority !== initSegmentRequest.priority) {
+        initSegmentRequest.priority = mediaPriority;
+        initSegmentRequest.request.updatePriority(mediaPriority);
       }
       return;
-    } else if (next.initSegment?.segment.id === initSegmentRequest?.segment.id) {
-      return;
     }
-    if (next.initSegment === null) {
-      log.debug("SF", "no more init segment to request. Cancelling queue.", {
-        type: content.adaptation.type,
-      });
+    // An explicit init entry supplies a priority when there is no media yet.
+    const priority =
+      mediaPriority ??
+      arrayFind(next, ({ segment }) => segment.isInit && segment.id === initSegment.id)
+        ?.priority;
+    if (priority !== undefined) {
+      this._startInitSegmentRequest(currentContentInfo, initSegment, priority);
     }
-    this._restartInitSegmentDownloadingQueue(
-      currentContentInfo,
-      next.initSegment,
-      "init segment queue empty",
-    );
   }
 
   /**
@@ -419,8 +414,12 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         log.debug("SF", "Segment fetching postponed because it cannot stream now.");
         return;
       }
-      const wantedSegments = downloadQueue.getValue().segmentQueue;
-      const startingSegment = wantedSegments[0];
+      const wantedSegments = downloadQueue.getValue();
+      const firstMediaIndex = arrayFindIndex(
+        wantedSegments,
+        ({ segment }) => !segment.isInit,
+      );
+      const startingSegment = wantedSegments[firstMediaIndex];
       if (startingSegment === undefined) {
         contentInfo.mediaSegmentRequest = null;
         this.trigger("emptyQueue", null);
@@ -442,10 +441,11 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           : canceller.linkToSignal(currentCanceller.signal);
 
       const { segment, priority } = startingSegment;
-      const context = objectAssign(
-        { segment, nextSegment: wantedSegments[1]?.segment },
-        content,
+      const nextMedia = arrayFind(
+        wantedSegments,
+        (item, index) => index > firstMediaIndex && !item.segment.isInit,
       );
+      const context = objectAssign({ segment, nextSegment: nextMedia?.segment }, content);
 
       /** If `true`, no work remains for this segment, including parsing. */
       let isTaskComplete = false;
@@ -488,9 +488,10 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       let isEmitting = false;
 
       const continueToNextSegment = (): void => {
-        const remaining = downloadQueue.getValue().segmentQueue;
-        if (remaining[0]?.segment.id === segment.id) {
-          remaining.shift();
+        const remaining = downloadQueue.getValue();
+        const headIndex = arrayFindIndex(remaining, (item) => !item.segment.isInit);
+        if (headIndex >= 0 && remaining[headIndex].segment.id === segment.id) {
+          remaining.splice(headIndex, 1);
         }
         isTaskComplete = true;
         this.trigger("segmentRequestEnded", segment);
@@ -498,11 +499,15 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         if (currentCanceller.isUsed() || contentInfo.mediaSegmentRequest !== null) {
           return;
         }
-        if (downloadQueue.getValue().segmentQueue.length === 0) {
+        const currentQueue = downloadQueue.getValue();
+        if (!currentQueue.some((item) => !item.segment.isInit)) {
           this.trigger("emptyQueue", null);
           return;
         }
         recursivelyRequestSegments();
+        if (!currentCanceller.isUsed() && contentInfo.initSegmentRequest !== null) {
+          this._handleInitQueueUpdate(contentInfo, downloadQueue.getValue());
+        }
       };
 
       const request = this._segmentFetcher.prepareRequest(
@@ -663,26 +668,15 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
   /**
    * Internal logic performing initialization segment requests.
    * @param {Object} contentInfo
-   * @param {Object} queuedInitSegment
-   * @param {string | undefined} reason - Human-inspectable reason behind the
-   * dispose. Used for debugging matters, especially for debug log
-   * inspection.
+   * @param {Object} initSegment
+   * @param {number} priority
    */
-  private _restartInitSegmentDownloadingQueue(
+  private _startInitSegmentRequest(
     contentInfo: ISegmentQueueContentInfo,
-    queuedInitSegment: IQueuedSegment | null,
-    reason: string | undefined,
+    initSegment: ISegment,
+    priority: number,
   ): void {
     const { content, initSegmentInfoRef } = contentInfo;
-
-    if (contentInfo.initSegmentRequest !== null) {
-      const previous = contentInfo.initSegmentRequest;
-      contentInfo.initSegmentRequest = null;
-      previous.canceller.cancel(reason ?? "SegmentQueue init restart");
-    }
-    if (queuedInitSegment === null) {
-      return;
-    }
 
     const canceller = new TaskCanceller(
       "SegmentQueue init segment " + content.adaptation.type,
@@ -691,11 +685,15 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       contentInfo.currentCanceller === null
         ? noop
         : canceller.linkToSignal(contentInfo.currentCanceller.signal);
-    const { segment, priority } = queuedInitSegment;
-    const context = objectAssign({ segment, nextSegment: undefined }, content);
+    const context = objectAssign(
+      { segment: initSegment, nextSegment: undefined },
+      content,
+    );
 
     /** If `true` , the current task has either errored or finished. */
     let hasEnded = false;
+
+    /** Returns `true` if this init request ended or should be cancelled. */
     const isObsolete = (): boolean =>
       hasEnded || canceller.isUsed() || contentInfo.currentCanceller.isUsed();
 
@@ -726,11 +724,11 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           if (isObsolete()) {
             return;
           }
-          this.trigger("requestRetry", { segment, error: err });
+          this.trigger("requestRetry", { segment: initSegment, error: err });
         },
         onInterrupted: () => {
           log.info("SF", "init segment request interrupted temporarly.", {
-            segmentId: segment.id,
+            segmentId: initSegment.id,
           });
         },
         onComplete: () => {
@@ -742,9 +740,27 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             hasEnded = true;
             return;
           }
+          if (initSegmentInfoRef.getValue() === undefined) {
+            log.warn("SF", "Init request completed without a chunk.");
+            initSegmentInfoRef.setValue(null);
+            if (isObsolete()) {
+              return;
+            }
+          }
           contentInfo.initSegmentRequest = null;
+          contentInfo.initSegmentLoaded = pendingRequest.fullyLoadedSegmentEmitted;
           hasEnded = true;
-          this.trigger("segmentRequestEnded", segment);
+          if (contentInfo.initSegmentLoaded) {
+            const wanted = contentInfo.downloadQueue.getValue();
+            const index = arrayFindIndex(
+              wanted,
+              ({ segment }) => segment.isInit && segment.id === initSegment.id,
+            );
+            if (index >= 0) {
+              wanted.splice(index, 1);
+            }
+          }
+          this.trigger("segmentRequestEnded", initSegment);
         },
         onChunk: (parse): void => {
           if (isObsolete()) {
@@ -756,7 +772,10 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               return;
             }
             assert(parsed.segmentType === "init", "Should have loaded an init segment.");
-            this.trigger("parsedInitSegment", objectAssign({}, parsed, { segment }));
+            this.trigger(
+              "parsedInitSegment",
+              objectAssign({}, parsed, { segment: initSegment }),
+            );
             if (isObsolete()) {
               return;
             }
@@ -770,7 +789,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         onAllChunksReceived: (): void => {
           if (!isObsolete()) {
             pendingRequest.fullyLoadedSegmentEmitted = true;
-            this.trigger("fullyLoadedSegment", segment);
+            this.trigger("fullyLoadedSegment", initSegment);
           }
         },
       },
@@ -778,7 +797,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     );
 
     const pendingRequest = {
-      segment,
+      segment: initSegment,
       priority,
       request,
       canceller,
@@ -810,14 +829,17 @@ export interface ISegmentQueueEvent<T> {
    * You can now push that segment to its corresponding buffer and use its parsed
    * metadata.
    *
-   * Only sent if an initialization segment is loaded and parsed.
+   * Only sent if an initialization segment exists (when the `initSegment` option
+   * has been set).
+   * If the init request completes without a chunk, this event is skipped.
    */
   parsedInitSegment: IParsedInitSegmentPayload<T>;
   /**
    * Notify that a media chunk (decodable sub-part of a media segment) has been
    * loaded and parsed.
    *
-   * When init is required, media is emitted after the first parsed init chunk.
+   * With a configured init segment, media is emitted after the first
+   * `parsedInitSegment` event or after init completes without a chunk.
    *
    * It can now be pushed to its corresponding buffer. Note that there might be
    * multiple `IParsedSegmentEvent` for a single segment, if that segment is
@@ -850,7 +872,8 @@ export interface ISegmentQueueEvent<T> {
    * request will now start.
    *
    * Unlike `fullyLoadedSegment`, the request is completely done at that
-   * point. The segment may be requested again in a later queue update.
+   * point. Media can be requested again in a later update. A fully loaded
+   * initialization segment will not be requested again until reset.
    *
    * Always sent after the `fullyLoadedSegment` event for the same segment.
    */
@@ -888,31 +911,6 @@ export interface IRequestRetryPayload {
   error: IPlayerError;
 }
 
-/**
- * Structure of the object that has to be emitted through the `SegmentQueue`
- * shared reference, to signal which segments are currently needed.
- */
-export interface ISegmentQueueItem {
-  /**
-   * Init segment to request. If `hasInitSegment` was set to `true` in
-   * `resetForContent`, init is required to receive media segments.
-   * Keep it queued until its `segmentRequestEnded` event.
-   */
-  initSegment: IQueuedSegment | null;
-
-  /**
-   * Queue of media segments you need to load.
-   *
-   * Dispatching a new queue can cancel a request in progress if the head of
-   * the new queue points to another segment or if the queue is now empty.
-   *
-   * While a queue is active, each segment will be loaded in order until its
-   * corresponding `segmentRequestEnded` event. Look at event documentation
-   * to know how to process requested segments.
-   */
-  segmentQueue: IQueuedSegment[];
-}
-
 /** Object describing a pending Segment request. */
 interface ISegmentRequestObject {
   /** The segment the request is for. */
@@ -943,12 +941,17 @@ interface ISegmentQueueContentInfo {
   /** Context of the Representation that will be loaded through this SegmentQueue. */
   content: ISegmentQueueContext;
   /**
+   * Initialization segment that needs to be loaded before communicating media
+   * segments.
+   */
+  initSegment: ISegment | null;
+  /**
    * Current queue of segments scheduled for download.
    *
    * Segments whose request are still pending are still in that queue. Segments
    * are only removed from it once their request has succeeded.
    */
-  downloadQueue: SharedReference<ISegmentQueueItem>;
+  downloadQueue: SharedReference<IQueuedSegment[]>;
   /** Allows to stop listening to queue updates and stop performing requests. */
   currentCanceller: TaskCanceller;
   /**
@@ -956,6 +959,8 @@ interface ISegmentQueueContentInfo {
    * `null` if no request is pending for it.
    */
   initSegmentRequest: ISegmentRequestObject | null;
+  /** Whether init delivered all its data and the request has ended. */
+  initSegmentLoaded: boolean;
   /**
    * Pending request for a media (i.e. non-initialization) segment.
    * `null` if no request is pending for it.
