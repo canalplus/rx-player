@@ -117,6 +117,17 @@ export interface IPreparedSegmentRequest {
 export type IPrioritizedSegmentFetcherCallbacks<TSegmentDataType> =
   ISegmentFetcherCallbacks<TSegmentDataType> &
     ITaskPrioritizerCallbacks & {
+      /**
+       * @see ISegmentFetcherCallbacks.onAllChunksReceived
+       *
+       * Before this callback is called, the task may restart at any point due
+       * to priorization-linked interruptions.
+       * Once reached, the task is guaranteed to not restart and the next
+       * triggered callback will either be `onComplete` (on task success) or
+       * `onError` (if either a cancellation or a fatal failure arised).
+       */
+      onAllChunksReceived: () => void;
+
       /** Called if the scheduled request rejects, including on cancellation. */
       onError: (error: unknown) => void;
     };
