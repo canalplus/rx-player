@@ -434,10 +434,11 @@ export interface ISegmentFetcherCallbacks<TSegmentDataType> {
 
   /**
    * Callback called when all decodable chunks of the loaded segment have been
-   * communicated through the `onChunk` callback.
+   * communicated through `onChunk` callback(s).
    *
-   * This callback is called before the corresponding `ISegmentFetcher`'s
-   * returned Promise is resolved.
+   * When this callback is called the underlying request (if any) has finished.
+   * The fetcher may still report information about the request before its
+   * Promise settles.
    */
   onAllChunksReceived(): void;
 
