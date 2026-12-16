@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import SharedReference from "../../../utils/reference.ts";
 import log from "../../../log.ts";
 import type { CancellationSignal } from "../../../utils/task_canceller.ts";
 import type {
@@ -61,11 +62,46 @@ export default function applyPrioritizerToSegmentFetcher<TSegmentDataType>(
       callbacks: IPrioritizedSegmentFetcherCallbacks<TSegmentDataType>,
       cancelSignal: CancellationSignal,
     ): Promise<void> {
-      const givenTask = (innerCancelSignal: CancellationSignal) => {
-        return fetcher(content, callbacks, innerCancelSignal);
+      const allChunksReceived = new SharedReference(false);
+
+      const task: ITaskFn<void> = (signal) => {
+        if (signal.cancellationError !== null) {
+          return Promise.reject(signal.cancellationError);
+        }
+        return fetcher(
+          content,
+          {
+            onChunk(parse) {
+              if (signal.isCancelled()) {
+                return;
+              }
+              callbacks.onChunk(parse);
+            },
+            onAllChunksReceived() {
+              if (signal.isCancelled()) {
+                return;
+              }
+              allChunksReceived.setValue(true);
+              callbacks.onAllChunksReceived();
+            },
+            onRetry(error) {
+              if (signal.isCancelled()) {
+                return;
+              }
+              callbacks.onRetry(error);
+            },
+          },
+          signal,
+        );
       };
-      const ret = prioritizer.create(givenTask, priority, callbacks, cancelSignal);
-      taskHandlers.set(ret, givenTask);
+      const ret = prioritizer.create(
+        task,
+        priority,
+        allChunksReceived,
+        callbacks,
+        cancelSignal,
+      );
+      taskHandlers.set(ret, task);
       return ret;
     },
 
@@ -102,4 +138,15 @@ export interface IPrioritizedSegmentFetcher<TSegmentDataType> {
 
 /** Callbacks awaited by `applyPrioritizerToSegmentFetcher`. */
 export type IPrioritizedSegmentFetcherCallbacks<TSegmentDataType> =
-  ISegmentFetcherCallbacks<TSegmentDataType> & ITaskPrioritizerCallbacks;
+  ISegmentFetcherCallbacks<TSegmentDataType> &
+    ITaskPrioritizerCallbacks & {
+      /**
+       * @see ISegmentFetcherCallbacks.onAllChunksReceived
+       *
+       * Before this callback is called, the task may restart at any point due
+       * to priorization-linked interruptions.
+       * Once reached, the task is guaranteed to not restart and will call
+       * `onComplete` on success. Its Promise still rejects on cancellation or failure.
+       */
+      onAllChunksReceived: () => void;
+    };

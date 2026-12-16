@@ -1,12 +1,15 @@
 import { describe, it, expect, vi } from "vitest";
 import type { ITaskFn } from "../../../../../../src/core/fetchers/segment/task_prioritizer.ts";
 import TaskPrioritizer from "../../../../../../src/core/fetchers/segment/task_prioritizer.ts";
+import SharedReference from "../../../../../../src/utils/reference.ts";
 import noop from "../../../../../../src/utils/noop.ts";
 import type {
   CancellationError,
   CancellationSignal,
 } from "../../../../../../src/utils/task_canceller.ts";
 import TaskCanceller from "../../../../../../src/utils/task_canceller.ts";
+
+const noInterruptionBlock = new SharedReference(false);
 
 function generateTaskFunction<T>(res: T): ITaskFn<T> {
   return (cancelSignal: CancellationSignal) => {
@@ -42,11 +45,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task,
         99,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             wasInterrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             wasEnded = true;
           },
         },
@@ -89,11 +93,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         99,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was1Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             was1Ended = true;
           },
         },
@@ -112,11 +117,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         99,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was2Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             was2Ended = true;
           },
         },
@@ -137,11 +143,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         99,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was3Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             was3Ended = true;
           },
         },
@@ -184,11 +191,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         20,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was1Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             was1Ended = true;
           },
         },
@@ -207,11 +215,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         15,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was2Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             was2Ended = true;
           },
         },
@@ -232,11 +241,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         10,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was3Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             was3Ended = true;
           },
         },
@@ -279,11 +289,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         10,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was1Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             was1Ended = true;
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(0);
@@ -302,11 +313,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         15,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was2Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             was2Ended = true;
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
@@ -327,11 +339,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         20,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was3Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             was3Ended = true;
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
@@ -374,14 +387,15 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         25,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(0);
             was1Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(2);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(1);
@@ -404,11 +418,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         1,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was2Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(0);
@@ -431,11 +446,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         10,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was3Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(1);
@@ -478,14 +494,15 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         25,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(1);
             was1Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(2);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(1);
@@ -508,11 +525,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         26,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was2Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(1);
@@ -535,11 +553,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         10,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was3Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(1);
@@ -588,12 +607,13 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         25,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             prioritizer.updatePriority(task1, 1);
             was1Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(2);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(0);
@@ -616,11 +636,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         2,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was2Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(2);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(0);
@@ -643,11 +664,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         10,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was3Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(2);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(1);
@@ -690,12 +712,13 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         25,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             prioritizer.updatePriority(task1, 1);
             was1Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(2);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(0);
@@ -719,12 +742,13 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         2,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             expect(was1Interrupted).toEqual(1);
             was2Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(2);
             expect(task2).toHaveBeenCalledTimes(2);
             expect(task3).toHaveBeenCalledTimes(1);
@@ -747,11 +771,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task3,
         10,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was3Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(2);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(1);
@@ -802,11 +827,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         25,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was1Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(2);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(was1Interrupted).toEqual(1);
@@ -827,11 +853,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         25,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was2Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(was1Interrupted).toEqual(1);
@@ -876,11 +903,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task1,
         15,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was1Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(0);
             expect(was1Interrupted).toEqual(0);
@@ -901,11 +929,12 @@ describe("SegmentFetchers TaskPrioritizer", () => {
       .create(
         task2,
         19,
+        noInterruptionBlock,
         {
-          beforeInterrupted() {
+          onInterrupted() {
             was2Interrupted++;
           },
-          beforeEnded() {
+          onComplete() {
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(was1Interrupted).toEqual(0);
@@ -932,5 +961,224 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     expect(was1Interrupted).toEqual(0);
     expect(was2Interrupted).toEqual(0);
     return prom;
+  });
+});
+
+function createDeferredRun() {
+  let resolve!: (value: number) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<number>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
+  it("ignores an old success whose handler runs after the replacement starts", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const { signal } = new TaskCanceller(undefined);
+    const oldRun = createDeferredRun();
+    const highRun = createDeferredRun();
+    const low = vi
+      .fn<ITaskFn<number>>()
+      .mockReturnValueOnce(oldRun.promise)
+      .mockResolvedValueOnce(2);
+    const onComplete = vi.fn();
+    const onInterrupted = vi.fn();
+    const result = prioritizer.create(
+      low,
+      25,
+      noInterruptionBlock,
+      { onComplete, onInterrupted },
+      signal,
+    );
+    const high = prioritizer.create(
+      () => highRun.promise,
+      2,
+      noInterruptionBlock,
+      { onComplete: noop, onInterrupted: noop },
+      signal,
+    );
+    await Promise.resolve();
+    expect(onInterrupted).toHaveBeenCalledTimes(1);
+
+    // Releasing high starts the replacement before the old success handler runs.
+    highRun.resolve(0);
+    oldRun.resolve(1);
+    expect(await high).toBe(0);
+    expect(await result).toBe(2);
+    expect(low).toHaveBeenCalledTimes(2);
+    expect(low.mock.calls[1][0].isCancelled()).toBe(false);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores an interrupted run's success while it is still waiting to restart", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const { signal } = new TaskCanceller(undefined);
+    const oldRun = createDeferredRun();
+    const highRun = createDeferredRun();
+    const low = vi
+      .fn<ITaskFn<number>>()
+      .mockReturnValueOnce(oldRun.promise)
+      .mockResolvedValueOnce(2);
+    const onComplete = vi.fn();
+    const result = prioritizer.create(
+      low,
+      25,
+      noInterruptionBlock,
+      {
+        onComplete,
+        onInterrupted: () => oldRun.resolve(1),
+      },
+      signal,
+    );
+    const high = prioritizer.create(
+      () => highRun.promise,
+      2,
+      noInterruptionBlock,
+      { onComplete: noop, onInterrupted: noop },
+      signal,
+    );
+
+    await oldRun.promise;
+    expect(onComplete).not.toHaveBeenCalled();
+    highRun.resolve(0);
+    await high;
+    expect(await result).toBe(2);
+    expect(low).toHaveBeenCalledTimes(2);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the replacement finish when the old run fails", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const { signal } = new TaskCanceller(undefined);
+    const oldRun = createDeferredRun();
+    const low = vi
+      .fn<ITaskFn<number>>()
+      .mockReturnValueOnce(oldRun.promise)
+      .mockResolvedValueOnce(2);
+    const onComplete = vi.fn();
+    const onInterrupted = () => {
+      prioritizer.updatePriority(low, 1);
+      oldRun.reject(new Error("old run failed"));
+    };
+
+    const result = prioritizer.create(
+      low,
+      25,
+      noInterruptionBlock,
+      { onComplete, onInterrupted },
+      signal,
+    );
+    await prioritizer.create(
+      generateTaskFunction(0),
+      2,
+      noInterruptionBlock,
+      { onComplete: noop, onInterrupted: noop },
+      signal,
+    );
+
+    expect(await result).toBe(2);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("restarts an interrupted task whose run fails after the interruption", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const { signal } = new TaskCanceller(undefined);
+    const oldRun = createDeferredRun();
+    const low = vi
+      .fn<ITaskFn<number>>()
+      .mockReturnValueOnce(oldRun.promise)
+      .mockResolvedValueOnce(2);
+    const onInterrupted = vi.fn();
+
+    const result = prioritizer.create(
+      low,
+      25,
+      noInterruptionBlock,
+      { onComplete: noop, onInterrupted },
+      signal,
+    );
+    const high = prioritizer.create(
+      () => new Promise<number>((res) => setTimeout(() => res(0), 0)),
+      2,
+      noInterruptionBlock,
+      { onComplete: noop, onInterrupted: noop },
+      signal,
+    );
+    await Promise.resolve();
+    oldRun.reject(new Error("network"));
+    expect(onInterrupted).toHaveBeenCalledTimes(1);
+
+    expect(await high).toBe(0);
+    expect(await result).toBe(2);
+    expect(low).toHaveBeenCalledTimes(2);
+  });
+
+  it("should reject a task throwing synchronously when started right away, without blocking others", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const { signal } = new TaskCanceller(undefined);
+    const callbacks = { onComplete: noop, onInterrupted: noop };
+    const crashing = () => {
+      throw new Error("sync crash");
+    };
+
+    await expect(
+      prioritizer.create(crashing, 1, noInterruptionBlock, callbacks, signal),
+    ).rejects.toThrow("sync crash");
+
+    const next = vi.fn(() => Promise.resolve(2));
+    const nextProm = prioritizer.create(next, 10, noInterruptionBlock, callbacks, signal);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(await nextProm).toBe(2);
+  });
+
+  it("should only reject the task throwing synchronously when started after another task ended", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const { signal } = new TaskCanceller(undefined);
+    const callbacks = { onComplete: noop, onInterrupted: noop };
+    const crashing = vi.fn(() => {
+      throw new Error("sync crash");
+    });
+    const last = vi.fn(() => Promise.resolve(3));
+
+    const firstProm = prioritizer.create(
+      () => Promise.resolve(1),
+      1,
+      noInterruptionBlock,
+      callbacks,
+      signal,
+    );
+    const crashingProm = prioritizer.create(
+      crashing,
+      10,
+      noInterruptionBlock,
+      callbacks,
+      signal,
+    );
+    const lastProm = prioritizer.create(last, 10, noInterruptionBlock, callbacks, signal);
+    expect(crashing).not.toHaveBeenCalled();
+    expect(last).not.toHaveBeenCalled();
+
+    expect(await Promise.allSettled([firstProm, crashingProm, lastProm])).toEqual([
+      { status: "fulfilled", value: 1 },
+      { status: "rejected", reason: new Error("sync crash") },
+      { status: "fulfilled", value: 3 },
+    ]);
+    expect(crashing).toHaveBeenCalledTimes(1);
+    expect(last).toHaveBeenCalledTimes(1);
   });
 });
