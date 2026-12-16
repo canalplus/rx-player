@@ -423,10 +423,10 @@ export default function generateSegmentLoader({
           return;
         }
         hasFinished = true;
+        rej(err);
         if (typeof abort === "function") {
           abort();
         }
-        rej(err);
       }
     });
   }

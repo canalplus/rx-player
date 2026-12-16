@@ -198,7 +198,7 @@ export default function createSegmentFetcher<TLoadedFormat, TSegmentDataType>({
        * @param {*} chunkData
        */
       onNewChunk(chunkData: TLoadedFormat): void {
-        fetcherCallbacks.onChunk(generateParserFunction(chunkData, true));
+        onNewChunkAvailable(chunkData, true);
       },
     };
 
@@ -206,7 +206,7 @@ export default function createSegmentFetcher<TLoadedFormat, TSegmentDataType>({
     const cached = cache !== undefined ? cache.get(content) : null;
     if (cached !== null) {
       log.debug("SF", "Found wanted segment in cache", segmentIdString);
-      fetcherCallbacks.onChunk(generateParserFunction(cached, false));
+      onNewChunkAvailable(cached, false);
       return Promise.resolve();
     }
 
@@ -233,9 +233,9 @@ export default function createSegmentFetcher<TLoadedFormat, TSegmentDataType>({
         if (cache !== undefined) {
           cache.add(content, res.resultData.responseData);
         }
-        fetcherCallbacks.onChunk(generateParserFunction(loadedData, false));
+        onNewChunkAvailable(loadedData, false);
       } else if (res.resultType === "segment-created") {
-        fetcherCallbacks.onChunk(generateParserFunction(res.resultData, false));
+        onNewChunkAvailable(res.resultData, false);
       }
 
       log.debug("SF", "Segment request ended with success", segmentIdString);
@@ -296,22 +296,29 @@ export default function createSegmentFetcher<TLoadedFormat, TSegmentDataType>({
     }
 
     /**
-     * Generate function allowing to parse a loaded segment.
-     * @param {*} data
-     * @param {Boolean} isChunked
-     * @returns {Function}
+     * @param {*} data - The loaded chunk data itself
+     * @param {Boolean} isChunked - If `true` this is a sub-segment/chunk
      */
-    function generateParserFunction(
-      data: TLoadedFormat,
-      isChunked: boolean,
-    ): (
-      initTimescale?: number,
-    ) =>
-      | ISegmentParserParsedInitChunk<TSegmentDataType>
-      | ISegmentParserParsedMediaChunk<TSegmentDataType> {
+    function onNewChunkAvailable(data: TLoadedFormat, isChunked: boolean): void {
       parsedChunks.push(false);
       const parsedChunkId = parsedChunks.length - 1;
-      return function parse(
+      try {
+        fetcherCallbacks.onChunk(parse);
+      } catch (err) {
+        log.warn(
+          "SF",
+          "Error in chunk handling",
+          err instanceof Error ? err : "Unknown Error",
+        );
+      }
+
+      /**
+       * Parse a loaded segment.
+       * @param {number} [initTimescale] - Optional timescale extracted from the
+       * linked init segment.
+       * @returns {Object}
+       */
+      function parse(
         initTimescale?: number,
       ):
         | ISegmentParserParsedInitChunk<TSegmentDataType>
@@ -340,7 +347,7 @@ export default function createSegmentFetcher<TLoadedFormat, TSegmentDataType>({
             defaultReason: "Unknown parsing error",
           });
         }
-      };
+      }
     }
 
     /**
