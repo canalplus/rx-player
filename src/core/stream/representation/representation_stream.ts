@@ -253,10 +253,7 @@ export default function RepresentationStream<TSegmentDataType>(
               representationBitrate: content.representation.bitrate,
             },
           );
-        } else if (
-          neededSegments.length === 0 &&
-          segmentQueue.getRequestedInitSegment() === null
-        ) {
+        } else if (neededSegments.length === 0) {
           nextQueue = [
             {
               segment: init,
