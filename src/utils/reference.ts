@@ -244,6 +244,11 @@ class SharedReference<T> {
     cb: (val: Exclude<T, undefined>) => void,
     params: { clearSignal: CancellationSignal },
   ): void {
+    if (this._value !== undefined) {
+      // Fast path: avoid registering a listener only to remove it right away.
+      cb(this._value as Exclude<T, undefined>);
+      return;
+    }
     this.onUpdate(
       (val: T, stopListening) => {
         if (val !== undefined) {
