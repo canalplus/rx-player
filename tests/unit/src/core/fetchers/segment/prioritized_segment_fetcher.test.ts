@@ -17,6 +17,8 @@ import { createDeferredPromise } from "../../../../mocks/utils.ts";
 
 function setup(priority = 3) {
   const scheduler = new TaskPrioritizer<void>({ prioritySteps: { high: 1, low: 5 } });
+  const create = vi.spyOn(scheduler, "create");
+  const updatePriority = vi.spyOn(scheduler, "updatePriority");
   const fetcher = vi.fn<ISegmentFetcher<unknown>>(() => Promise.resolve());
   const canceller = new TaskCanceller("test");
   const callbacks = {
@@ -27,45 +29,73 @@ function setup(priority = 3) {
     onComplete: vi.fn(),
     onInterrupted: vi.fn(),
   };
-  const start = () =>
-    applyPrioritizer(scheduler, fetcher).createRequest(
-      {
-        adaptation: new DummyAdaptation({ type: "video" }),
-        representation: new DummyRepresentation({ trackType: "video" }),
-        manifest: new DummyManifest(),
-        period: new DummyPeriod(),
-        segment: createSegment({ id: "A" }),
-        nextSegment: undefined,
-      },
-      priority,
-      callbacks,
-      canceller.signal,
-    );
-  return { scheduler, start, fetcher, callbacks };
-}
-
-function startUrgentTask(scheduler: TaskPrioritizer<void>) {
-  const urgent = createDeferredPromise<void>();
-  const done = scheduler.create(
-    () => urgent.promise,
-    1,
-    new SharedReference(false),
-    { onInterrupted: noop, onComplete: noop },
-    new TaskCanceller("urgent").signal,
+  const request = applyPrioritizer(scheduler, fetcher).prepareRequest(
+    {
+      adaptation: new DummyAdaptation({ type: "video" }),
+      representation: new DummyRepresentation({ trackType: "video" }),
+      manifest: new DummyManifest(),
+      period: new DummyPeriod(),
+      segment: createSegment({ id: "A" }),
+      nextSegment: undefined,
+    },
+    priority,
+    callbacks,
+    canceller.signal,
   );
-  return () => {
-    urgent.resolve();
-    return done;
-  };
+  return { scheduler, request, create, updatePriority, fetcher, canceller, callbacks };
 }
 
 describe("applyPrioritizer", () => {
+  it("does not schedule until start and can reprioritize during synchronous startup", () => {
+    const { request, create, updatePriority, fetcher } = setup();
+    request.updatePriority(2);
+    expect(create).not.toHaveBeenCalled();
+    expect(updatePriority).not.toHaveBeenCalled();
+    fetcher.mockImplementation(() => {
+      request.start(); // Reentrant start is also a no-op.
+      request.updatePriority(1);
+      return Promise.resolve();
+    });
+    request.start();
+    const [task, initialPriority] = create.mock.calls[0];
+    expect(initialPriority).toBe(2);
+    expect(updatePriority).toHaveBeenCalledTimes(1);
+    expect(updatePriority).toHaveBeenCalledWith(task, 1);
+    request.start();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports cancellation without fetching if cancelled before start", async () => {
+    const { request, fetcher, canceller, callbacks } = setup();
+    canceller.cancel("not wanted");
+    request.start();
+    await Promise.resolve();
+    expect(callbacks.onError).toHaveBeenCalledTimes(1);
+    expect(callbacks.onError).toHaveBeenCalledWith(canceller.signal.cancellationError);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  function startUrgentTask(scheduler: TaskPrioritizer<void>) {
+    const urgent = createDeferredPromise<void>();
+    const done = scheduler.create(
+      () => urgent.promise,
+      1,
+      new SharedReference(false),
+      { onInterrupted: noop, onComplete: noop },
+      new TaskCanceller("urgent").signal,
+    );
+    return () => {
+      urgent.resolve();
+      return done;
+    };
+  }
+
   it("ignores chunks and success from an interrupted fetch while waiting to restart", async () => {
-    const { scheduler, start, fetcher, callbacks } = setup(5);
+    const { scheduler, request, fetcher, callbacks } = setup(5);
     const first = createDeferredPromise<void>();
     fetcher.mockReturnValueOnce(first.promise);
-    // eslint-disable-next-line no-void -- The request stays pending during the interruption checks.
-    void start();
+    request.start();
     const finishUrgentTask = startUrgentTask(scheduler);
     await Promise.resolve();
     expect(callbacks.onInterrupted).toHaveBeenCalledTimes(1);
@@ -85,12 +115,11 @@ describe("applyPrioritizer", () => {
   });
 
   it("forwards only the replacement fetch's callbacks once it starts", async () => {
-    const { scheduler, start, fetcher, callbacks } = setup(5);
+    const { scheduler, request, fetcher, callbacks } = setup(5);
     const first = createDeferredPromise<void>();
     const second = createDeferredPromise<void>();
     fetcher.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    // eslint-disable-next-line no-void -- The test resolves the replacement run separately.
-    void start();
+    request.start();
     const finishUrgentTask = startUrgentTask(scheduler);
     await Promise.resolve();
     await finishUrgentTask();
@@ -124,11 +153,10 @@ describe("applyPrioritizer", () => {
   });
 
   it("keeps the original fetch running after all chunks were received", async () => {
-    const { scheduler, start, fetcher, callbacks } = setup(5);
+    const { scheduler, request, fetcher, callbacks } = setup(5);
     const first = createDeferredPromise<void>();
     fetcher.mockReturnValueOnce(first.promise);
-    // eslint-disable-next-line no-void -- The test resolves the original run separately.
-    void start();
+    request.start();
     fetcher.mock.calls[0][1].onAllChunksReceived();
     const finishUrgentTask = startUrgentTask(scheduler);
     await Promise.resolve();
