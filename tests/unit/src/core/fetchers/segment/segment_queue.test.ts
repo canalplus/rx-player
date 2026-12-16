@@ -129,7 +129,11 @@ describe("SegmentQueue", () => {
 
     expect(requestedDuringStart).toBe(initSeg);
     expect(mockCreateRequest).toHaveBeenCalledTimes(2);
-    expect(mockUpdatePriority).not.toHaveBeenCalled();
+    expect(mockUpdatePriority).toHaveBeenCalledTimes(1);
+    expect(mockUpdatePriority).toHaveBeenCalledWith(
+      mockCreateRequest.mock.calls[0][0],
+      2,
+    );
     expect(mockCreateRequest.mock.calls[0][3].isCancelled()).toBe(true);
     expect(mockCreateRequest.mock.calls[1][3].isCancelled()).toBe(false);
     expect(queue.getRequestedInitSegment()).toBe(initSeg);
@@ -1485,7 +1489,7 @@ describe("SegmentQueue", () => {
       const wanted = queue.resetForContent(makeContent(), init, undefined);
       const a = { segment: makeMediaSegment("A"), priority: 3 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
-      const initItem = { segment: init, priority: 0 };
+      const initItem = { segment: init, priority: 2 };
 
       wanted.setValue([a, initItem, b]);
       const [mediaContext] = mockCreateRequest.mock.calls[0];
@@ -1493,7 +1497,7 @@ describe("SegmentQueue", () => {
       expect(mediaContext.segment).toBe(a.segment);
       expect(mediaContext.nextSegment).toBe(b.segment);
       expect(initContext.segment).toBe(init);
-      expect(initPriority).toBe(a.priority);
+      expect(initPriority).toBe(initItem.priority);
 
       const initCallbacks = captureRequestCallbacks(1);
       initCallbacks.onChunk(() => makeInitChunk());
