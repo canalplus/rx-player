@@ -359,6 +359,8 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       ({ segment }) => segment.isInit && segment.id === initSegment.id,
     )?.priority;
     if (initPriority === undefined && mediaPriority === undefined) {
+      // NOTE: Init keeps its last priority. Other requests may still have to
+      // wait for it even when this queue is empty.
       return;
     }
     const priority = Math.min(initPriority ?? Infinity, mediaPriority ?? Infinity);
@@ -750,12 +752,10 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           hasEnded = true;
           if (contentInfo.initSegmentLoaded) {
             const wanted = contentInfo.downloadQueue.getValue();
-            const index = arrayFindIndex(
-              wanted,
-              ({ segment }) => segment.isInit && segment.id === initSegment.id,
-            );
-            if (index >= 0) {
-              wanted.splice(index, 1);
+            for (let i = wanted.length - 1; i >= 0; i--) {
+              if (wanted[i].segment.id === initSegment.id) {
+                wanted.splice(i, 1);
+              }
             }
           }
           this.trigger("segmentRequestEnded", initSegment);
