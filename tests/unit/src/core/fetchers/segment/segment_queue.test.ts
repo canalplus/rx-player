@@ -1583,8 +1583,9 @@ describe("SegmentQueue", () => {
       initCallbacks.onAllChunksReceived();
       initCallbacks.onComplete();
       expect(wanted.getValue()).toEqual([b]);
-      wanted.setValue([initItem, b, initItem]);
+      wanted.setValue([b, initItem]);
       expect(wanted.getValue()).toEqual([b]);
+      expect(mockLog.error).toHaveBeenCalledTimes(3);
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
 
       const bCallbacks = captureRequestCallbacks(2);
@@ -1664,30 +1665,181 @@ describe("SegmentQueue", () => {
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
     });
 
-    it("treats an init requested again from its end listener as already satisfied", () => {
+    function completeInit(callIndex: number) {
+      const callbacks = captureRequestCallbacks(callIndex);
+      callbacks.onChunk(() => makeInitChunk(48000));
+      callbacks.onAllChunksReceived();
+      callbacks.onComplete();
+    }
+
+    it("requests init again from its end listener before emitting queueEnded", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
       const entry = { segment: init, priority: 2 };
       const ended = vi.fn();
-      queue.addEventListener("segmentRequestEnded", () => wanted.setValue([entry]));
+      const parsed = vi.fn();
+      const requestAgain = vi.fn().mockImplementationOnce(() => wanted.setValue([entry]));
+      queue.addEventListener("segmentRequestEnded", requestAgain);
+      queue.addEventListener("parsedInitSegment", parsed);
       queue.addEventListener("queueEnded", ended);
       interruptedRef.setValue(true);
       wanted.setValue([entry]);
-      const first = captureRequestCallbacks();
-      first.onChunk(() => makeInitChunk());
-      first.onAllChunksReceived();
-      first.onComplete();
+      completeInit(0);
       interruptedRef.setValue(false);
 
-      expect(mockCreateRequest).toHaveBeenCalledTimes(1);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      expect(wanted.getValue()).toEqual([entry]);
+      expect(queue.getRequestedInitSegment()).toBe(init);
+      expect(ended).not.toHaveBeenCalled();
+
+      completeInit(1);
+      expect(parsed).toHaveBeenCalledTimes(2);
+      expect(requestAgain).toHaveBeenCalledTimes(2);
       expect(wanted.getValue()).toEqual([]);
       expect(queue.getRequestedInitSegment()).toBeNull();
       expect(ended).toHaveBeenCalledOnce();
-      expect(mockLog.warn).toHaveBeenCalledOnce();
+      expect(mockLog.warn).not.toHaveBeenCalled();
 
       wanted.setValue([{ segment: makeInitSegment("other"), priority: 2 }]);
       expect(mockLog.error).toHaveBeenCalledOnce();
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it("cancels ongoing media and restarts it only after the repeated init ends", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const entry = { segment: init, priority: 2 };
+      const media = { segment: makeMediaSegment("A"), priority: 1 };
+      const parsed = vi.fn();
+      queue.addEventListener("parsedMediaSegment", parsed);
+      wanted.setValue([media]);
+      completeInit(1);
+      const cancelled = captureRequestCallbacks(0);
+
+      wanted.setValue([entry, media, entry]);
+      expect(wanted.getValue()).toEqual([entry, media]);
+      expect(mockCreateRequest.mock.calls[0][3].isCancelled()).toBe(true);
+      expect(mockCreateRequest.mock.calls[2][1]).toBe(entry.priority);
+      expect(queue.getRequestedInitSegment()).toBe(init);
+      expect(queue.getRequestedMediaSegment()).toBeNull();
+      cancelled.onChunk(() => makeMediaChunk());
+      cancelled.onAllChunksReceived();
+      cancelled.onComplete();
+      expect(parsed).not.toHaveBeenCalled();
+
+      const repeat = captureRequestCallbacks(2);
+      repeat.onChunk(() => makeInitChunk(48000));
+      repeat.onAllChunksReceived();
+      interruptedRef.setValue(true);
+      interruptedRef.setValue(false);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
+      repeat.onComplete();
+      expect(wanted.getValue()).toEqual([media]);
+      expect(queue.getRequestedMediaSegment()).toBe(media.segment);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(4);
+      captureRequestCallbacks(3).onChunk(() => makeMediaChunk());
+      expect(parsed).toHaveBeenCalledOnce();
+    });
+
+    it("cancels a withdrawn repeated init and starts the wanted media immediately", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const entry = { segment: init, priority: 8 };
+      const a = { segment: makeMediaSegment("A"), priority: 3 };
+      const b = { segment: makeMediaSegment("B"), priority: 1 };
+      wanted.setValue([entry]);
+      completeInit(0);
+
+      wanted.setValue([entry, a]);
+      expect(queue.getRequestedMediaSegment()).toBeNull();
+      expect(queue.getRequestedInitSegment()).toBe(init);
+      wanted.setValue([b]);
+      expect(mockCreateRequest.mock.calls[1][3].isCancelled()).toBe(true);
+      expect(queue.getRequestedInitSegment()).toBeNull();
+      expect(queue.getRequestedMediaSegment()).toBe(b.segment);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
+    });
+
+    it("parses media with the timescale from the repeated init", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const entry = { segment: init, priority: 2 };
+      const media = { segment: makeMediaSegment("A"), priority: 1 };
+      wanted.setValue([entry]);
+      completeInit(0);
+
+      wanted.setValue([entry, media]);
+      const repeat = captureRequestCallbacks(1);
+      repeat.onChunk(() => makeInitChunk(90000));
+      repeat.onAllChunksReceived();
+      repeat.onComplete();
+
+      const parse = vi.fn(() => makeMediaChunk());
+      captureRequestCallbacks(2).onChunk(parse);
+      expect(parse).toHaveBeenCalledWith(90000);
+    });
+
+    it("lets a repeated init finish when withdrawn after fullyLoadedSegment", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const entry = { segment: init, priority: 2 };
+      const media = { segment: makeMediaSegment("A"), priority: 1 };
+      wanted.setValue([entry]);
+      completeInit(0);
+
+      wanted.setValue([entry, media]);
+      const repeat = captureRequestCallbacks(1);
+      repeat.onChunk(() => makeInitChunk(48000));
+      repeat.onAllChunksReceived();
+      wanted.setValue([media]);
+      expect(mockCreateRequest.mock.calls[1][3].isCancelled()).toBe(false);
+      expect(queue.getRequestedInitSegment()).toBe(init);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+
+      repeat.onComplete();
+      expect(queue.getRequestedMediaSegment()).toBe(media.segment);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
+    });
+
+    it("keeps the queue submitted while cancelling a repeated init", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const entry = { segment: init, priority: 2 };
+      const a = { segment: makeMediaSegment("A"), priority: 1 };
+      const b = { segment: makeMediaSegment("B"), priority: 1 };
+      wanted.setValue([entry]);
+      completeInit(0);
+
+      wanted.setValue([entry, a]);
+      mockCreateRequest.mock.calls[1][3].register(() => wanted.setValue([b]));
+      wanted.setValue([a]);
+
+      expect(queue.getRequestedInitSegment()).toBeNull();
+      expect(queue.getRequestedMediaSegment()).toBe(b.segment);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not start media twice when the repeated init's end listener changes the queue", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const entry = { segment: init, priority: 2 };
+      const a = { segment: makeMediaSegment("A"), priority: 1 };
+      const b = { segment: makeMediaSegment("B"), priority: 1 };
+      wanted.setValue([entry]);
+      completeInit(0);
+      wanted.setValue([entry, a]);
+      queue.addEventListener("segmentRequestEnded", () => wanted.setValue([b]));
+      completeInit(1);
+
+      expect(queue.getRequestedMediaSegment()).toBe(b.segment);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
     });
 
     it("emits fullyLoadedSegment for init segment after onAllChunksReceived", () => {
@@ -1891,6 +2043,32 @@ describe("SegmentQueue", () => {
       expect(mockCreateRequest.mock.calls[0][0].segment.id).toBe("A");
       expect(mockCreateRequest.mock.calls[1][0].segment.id).toBe("B");
       expect(mockCreateRequest.mock.calls[2][0].segment.id).toBe("C");
+    });
+
+    it("keeps the second entry's priority when the first completes during cancellation", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const wanted = queue.resetForContent(makeContent(), null, undefined);
+      const b = makeMediaSegment("B");
+      wanted.setValue([{ segment: makeMediaSegment("A"), priority: 3 }]);
+      interruptedRef.setValue(true);
+      mockCreateRequest.mock.calls[0][3].register(() => {
+        interruptedRef.setValue(false);
+        const firstB = captureRequestCallbacks(1);
+        firstB.onChunk(() => makeMediaChunk());
+        firstB.onAllChunksReceived();
+        firstB.onComplete();
+      });
+
+      wanted.setValue([
+        { segment: b, priority: 1 },
+        { segment: b, priority: 8 },
+      ]);
+
+      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
+      expect(mockCreateRequest.mock.calls[1][1]).toBe(1);
+      expect(mockCreateRequest.mock.calls[2][0].segment).toBe(b);
+      expect(mockCreateRequest.mock.calls[2][1]).toBe(8);
+      expect(mockUpdatePriority).not.toHaveBeenCalled();
     });
 
     it("resumes media requests when interrupted flag goes back to false", () => {
