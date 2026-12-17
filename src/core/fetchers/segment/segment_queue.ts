@@ -133,8 +133,8 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * @returns {Object} - Indicate every wanted media segments, in order.
    *
    * Listed init segment entries will be considered invalid and filtered out,
-   * the only exception being the configured init segment, if not yet loaded
-   * and if as first entry. In that case we will load it with that priority.
+   * the only exception being the configured init segment if it is the first
+   * entry. In that case we will load it with that priority.
    *
    * This is optional: if media is already needed but the init segment is not
    * yet loaded, the init will be loaded and communicated first anyway with the
@@ -209,9 +209,14 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         const isObsolete = () =>
           cnt !== downloadQueueCounter || currentCanceller.isUsed();
 
-        // Defensive check, we only want the announced init segment at the start
-        // of the queue, and only if we haven't loaded it yet.
+        // Defensive check, we only want the announced init segment and we want
+        // it at the start of the queue
         removeUnneededInitSegments(queue, currentContentInfo);
+
+        cancelUnwantedInitRequest(currentContentInfo, queue);
+        if (isObsolete()) {
+          return;
+        }
 
         cancelUnwantedMediaRequest(currentContentInfo, queue);
         if (isObsolete()) {
@@ -298,7 +303,6 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     const { initSegment, initSegmentRequest } = currentContentInfo;
     if (
       currentContentInfo.currentCanceller.isUsed() ||
-      currentContentInfo.initSegmentLoaded ||
       initSegment === null ||
       (initSegmentRequest !== null && initSegmentRequest.fullyLoadedSegmentEmitted)
     ) {
@@ -309,9 +313,11 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       // wait for it even when this queue is empty.
       return;
     }
-    const priority = next[0].priority;
+    const { segment, priority } = next[0];
     if (initSegmentRequest === null) {
-      this._startInitSegmentRequest(currentContentInfo, initSegment, priority);
+      if (!currentContentInfo.initSegmentLoaded || segment.isInit) {
+        this._startInitSegmentRequest(currentContentInfo, initSegment, priority);
+      }
     } else if (priority !== initSegmentRequest.priority) {
       initSegmentRequest.priority = priority;
       initSegmentRequest.request.updatePriority(priority);
@@ -628,6 +634,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       const currentContentInfo = this._currentContentInfo;
       this._currentContentInfo = null;
       currentContentInfo?.currentCanceller.cancel(failureReason);
+      canceller.cancel(failureReason);
 
       // TODO: How do we know it's the same error?
       if (this._currentContentInfo === null) {
@@ -671,18 +678,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             }
           }
           contentInfo.initSegmentRequest = null;
-          contentInfo.initSegmentLoaded = pendingRequest.fullyLoadedSegmentEmitted;
           hasEnded = true;
-          if (contentInfo.initSegmentLoaded) {
-            const wanted = contentInfo.downloadQueue.getValue();
-            if (wanted[0]?.segment.isInit) {
-              wanted.shift();
-            }
-          }
-          this.trigger("segmentRequestEnded", initSegment);
-          if (shouldEmitQueueEnded(contentInfo)) {
-            this.trigger("queueEnded", null);
-          }
+          contentInfo.initSegmentLoaded = true;
+          this._onSegmentRequestEnded(contentInfo, initSegment);
         },
         onChunk: (parse): void => {
           if (isObsolete()) {
@@ -726,6 +724,31 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     contentInfo.initSegmentRequest = pendingRequest;
     request.start();
   }
+}
+
+/**
+ * Cancel a "repeated" init request when the init segment is no longer wanted.
+ *
+ * "Repeated" init requests are requests for init segments that are done once
+ * the initial one has already been loaded. In that scenario, we'll make several
+ * different choices: has to be explicit (else it's cancelled), no parallel media
+ * and init loading etc.
+ * @param {Object} contentInfo
+ * @param {Array.<Object>} queue - Updated queue of wanted segments.
+ */
+function cancelUnwantedInitRequest(
+  contentInfo: ISegmentQueueContentInfo,
+  queue: IQueuedSegment[],
+): void {
+  if (!contentInfo.initSegmentLoaded || queue[0]?.segment.isInit) {
+    return; // case 1: first loaded init (special case); case 2 - Explicitly asked init
+  }
+  const request = contentInfo.initSegmentRequest;
+  if (request === null || request.fullyLoadedSegmentEmitted) {
+    return;
+  }
+  contentInfo.initSegmentRequest = null;
+  request.canceller.cancel("init segment no longer wanted");
 }
 
 /**
@@ -802,7 +825,6 @@ function canRequestMediaWithoutWaitingForInit(
  * on the queue:
  * - The init segment should be only in first position
  * - The init segment should be only the one configured
- * - The init segment should not be re-asked when it has already been fetched
  *
  * If any is not respected, clean-up in place the queue and log the invariant
  * violation.
@@ -812,7 +834,7 @@ function canRequestMediaWithoutWaitingForInit(
  */
 function removeUnneededInitSegments(
   queue: IQueuedSegment[],
-  { initSegment, initSegmentLoaded }: ISegmentQueueContentInfo,
+  { initSegment }: ISegmentQueueContentInfo,
 ): void {
   for (let i = queue.length - 1; i >= 0; i--) {
     const { segment } = queue[i];
@@ -825,9 +847,6 @@ function removeUnneededInitSegments(
     } else if (i !== 0) {
       queue.splice(i, 1);
       log.error("SF", "Ignoring init segment after the first queue entry");
-    } else if (initSegmentLoaded) {
-      queue.splice(i, 1);
-      log.warn("SF", "Ignoring init segment, already loaded");
     }
   }
 }
@@ -903,8 +922,7 @@ export interface ISegmentQueueEvent<T> {
    * request will now start.
    *
    * Unlike `fullyLoadedSegment`, the request is completely done at that
-   * point. Media can be requested again in a later update. A fully loaded
-   * initialization segment will not be requested again until reset.
+   * point. Segments can be requested again in a later update.
    *
    * Always sent after the `fullyLoadedSegment` event for the same segment.
    */
@@ -996,7 +1014,11 @@ interface ISegmentQueueContentInfo {
    * `null` if no request is pending for it.
    */
   initSegmentRequest: ISegmentRequestObject | null;
-  /** Whether init delivered all its data and the request has ended. */
+  /**
+   * Whether an init segment delivered all its data and the request has ended.
+   * Note that the init segment may be fetched multiple times, but only the
+   * first one is needed to set it to `true`.
+   */
   initSegmentLoaded: boolean;
   /** The current media segment-related task. */
   currentMediaTask:
