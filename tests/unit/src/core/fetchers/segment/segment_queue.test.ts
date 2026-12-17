@@ -1978,6 +1978,32 @@ describe("SegmentQueue", () => {
       expect(requested).toHaveBeenNthCalledWith(3, "C");
     });
 
+    it("keeps the second entry's priority when the first completes during cancellation", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const wanted = queue.resetForContent(makeContent(), null, undefined);
+      const b = makeMediaSegment("B");
+      wanted.setValue([{ segment: makeMediaSegment("A"), priority: 3 }]);
+      interruptedRef.setValue(true);
+      mockCreateRequest.mock.calls[0][3].register(() => {
+        interruptedRef.setValue(false);
+        const firstB = captureRequestCallbacks(1);
+        firstB.onChunk(() => makeMediaChunk());
+        firstB.onAllChunksReceived();
+        firstB.onComplete();
+      });
+
+      wanted.setValue([
+        { segment: b, priority: 1 },
+        { segment: b, priority: 8 },
+      ]);
+
+      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
+      expect(mockCreateRequest.mock.calls[1][1]).toBe(1);
+      expect(mockCreateRequest.mock.calls[2][0].segment).toBe(b);
+      expect(mockCreateRequest.mock.calls[2][1]).toBe(8);
+      expect(mockUpdatePriority).not.toHaveBeenCalled();
+    });
+
     it("resumes media requests when interrupted flag goes back to false", () => {
       const interrupted = makeInterruptedRef(true);
       const queue = new SegmentQueue(fetcher, interrupted);
