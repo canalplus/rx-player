@@ -1536,7 +1536,7 @@ describe("SegmentQueue", () => {
       const b = { segment: makeMediaSegment("B"), priority: 1 };
       const initItem = { segment: init, priority: 2 };
 
-      wanted.setValue([a, initItem, b]);
+      wanted.setValue([a, initItem, initItem, b]);
       expect(mockCreateRequest).toHaveBeenNthCalledWith(
         1,
         expect.objectContaining({ segment: a.segment, nextSegment: b.segment }),
@@ -1557,7 +1557,7 @@ describe("SegmentQueue", () => {
       const mediaCallbacks = captureRequestCallbacks(0);
       mediaCallbacks.onAllChunksReceived();
       mediaCallbacks.onComplete();
-      expect(wanted.getValue()).toEqual([initItem, b]);
+      expect(wanted.getValue()).toEqual([initItem, initItem, b]);
       expect(queue.getRequestedMediaSegment()).toBe(b.segment);
       expect(mockUpdatePriority).toHaveBeenCalledTimes(1);
       expect(mockUpdatePriority).toHaveBeenCalledWith(
@@ -1576,6 +1576,8 @@ describe("SegmentQueue", () => {
       const wanted = queue.resetForContent(makeContent(), init, undefined);
       const media = { segment: makeMediaSegment("media"), priority: 1 };
       const initItem = { segment: init, priority: 2 };
+      const queueEnded = vi.fn();
+      queue.addEventListener("queueEnded", queueEnded);
 
       wanted.setValue([initItem, media]);
       const initCallbacks = captureRequestCallbacks(1);
@@ -1584,8 +1586,14 @@ describe("SegmentQueue", () => {
       initCallbacks.onComplete();
       expect(wanted.getValue()).toEqual([media]);
 
-      wanted.setValue([initItem, media]);
+      wanted.setValue([initItem, media, initItem]);
+      expect(wanted.getValue()).toEqual([media]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+
+      const mediaCallbacks = captureRequestCallbacks(0);
+      mediaCallbacks.onAllChunksReceived();
+      mediaCallbacks.onComplete();
+      expect(queueEnded).toHaveBeenCalledTimes(1);
 
       const next = queue.resetForContent(makeContent(), init, undefined);
       next.setValue([initItem]);
