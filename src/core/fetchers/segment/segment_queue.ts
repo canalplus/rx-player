@@ -27,8 +27,6 @@ import type {
   ISegmentParserParsedInitChunk,
   ISegmentParserParsedMediaChunk,
 } from "../../../transports/index.ts";
-import arrayFind from "../../../utils/array_find.ts";
-import arrayFindIndex from "../../../utils/array_find_index.ts";
 import assert from "../../../utils/assert.ts";
 import EventEmitter from "../../../utils/event_emitter.ts";
 import noop from "../../../utils/noop.ts";
@@ -138,10 +136,15 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * @param {string | undefined} reason - Human-inspectable reason behind the
    * reset. Used for debugging matters, especially for debug log
    * inspection.
-   * @returns {Object} - Reference to the wanted segments. Init takes the more
-   * urgent priority of its own entry and the first wanted media segment.
-   * Always update it through `setValue` with a new array: modifying the
-   * current array in place is not supported.
+   * @returns {Object} - Indicate every wanted media segments, in order.
+   * Listed init segment entries will be considered invalid and filtered out,
+   * the only exception being the configured init segment, if not yet loaded
+   * and if as first entry. In that case we will load it with that priority.
+   * This is optional: if media is already needed but the init segment is not
+   * yet loaded, the init will be loaded and communicated first anyway with the
+   * same priority as the initial media segment.
+   * Always update this array through `setValue`: modifying it in place is not
+   * supported.
    */
   public resetForContent(
     content: ISegmentQueueContext,
@@ -212,7 +215,12 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       (queue) => {
         const cnt = ++downloadQueueCounter;
         const hasNewerUpdate = () => cnt !== downloadQueueCounter;
-        const firstMedia = arrayFind(queue, ({ segment }) => !segment.isInit);
+
+        // Defensive check, we only want the announced init segment at the start
+        // of the queue, and only if we haven't loaded it yet.
+        removeUnneededInitSegments(queue, currentContentInfo);
+
+        const firstMedia = queue[0]?.segment.isInit ? queue[1] : queue[0];
         this._handleMediaQueueUpdate(currentContentInfo, firstMedia, hasNewerUpdate);
         if (!hasNewerUpdate() && !currentCanceller.isUsed()) {
           this._handleInitQueueUpdate(currentContentInfo, queue);
@@ -353,15 +361,12 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     ) {
       return;
     }
-    const mediaPriority = arrayFind(next, ({ segment }) => !segment.isInit)?.priority;
-    const initPriority = arrayFind(
-      next,
-      ({ segment }) => segment.isInit && segment.id === initSegment.id,
-    )?.priority;
-    if (initPriority === undefined && mediaPriority === undefined) {
+    if (next.length === 0) {
+      // NOTE: Init keeps its last priority. Other requests may still have to
+      // wait for it even when this queue is empty.
       return;
     }
-    const priority = Math.min(initPriority ?? Infinity, mediaPriority ?? Infinity);
+    const priority = next[0].priority;
     if (initSegmentRequest === null) {
       this._startInitSegmentRequest(currentContentInfo, initSegment, priority);
     } else if (priority !== initSegmentRequest.priority) {
@@ -412,10 +417,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         return;
       }
       const wantedSegments = downloadQueue.getValue();
-      const firstMediaIndex = arrayFindIndex(
-        wantedSegments,
-        ({ segment }) => !segment.isInit,
-      );
+      const firstMediaIndex = wantedSegments[0]?.segment.isInit ? 1 : 0;
       const startingSegment = wantedSegments[firstMediaIndex];
       if (startingSegment === undefined) {
         contentInfo.mediaSegmentRequest = null;
@@ -437,10 +439,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           : canceller.linkToSignal(currentCanceller.signal);
 
       const { segment, priority } = startingSegment;
-      const nextMedia = arrayFind(
-        wantedSegments,
-        (item, index) => index > firstMediaIndex && !item.segment.isInit,
-      );
+      const nextMedia = wantedSegments[firstMediaIndex + 1];
       const context = objectAssign({ segment, nextSegment: nextMedia?.segment }, content);
 
       /** If `true`, no work remains for this segment, including parsing. */
@@ -485,9 +484,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 
       const continueToNextSegment = (): void => {
         const remaining = downloadQueue.getValue();
-        const headIndex = arrayFindIndex(remaining, (item) => !item.segment.isInit);
-        if (headIndex >= 0 && remaining[headIndex].segment.id === segment.id) {
-          remaining.splice(headIndex, 1);
+        const firstMediaIndexNow = remaining[0]?.segment.isInit ? 1 : 0;
+        if (remaining[firstMediaIndexNow]?.segment.id === segment.id) {
+          remaining.splice(firstMediaIndexNow, 1);
         }
         isTaskComplete = true;
         this.trigger("segmentRequestEnded", segment);
@@ -496,7 +495,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           return;
         }
         const currentQueue = downloadQueue.getValue();
-        if (!currentQueue.some((item) => !item.segment.isInit)) {
+        if (currentQueue.length === 0) {
           if (shouldEmitQueueEnded(contentInfo)) {
             this.trigger("queueEnded", null);
           }
@@ -750,12 +749,8 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           hasEnded = true;
           if (contentInfo.initSegmentLoaded) {
             const wanted = contentInfo.downloadQueue.getValue();
-            const index = arrayFindIndex(
-              wanted,
-              ({ segment }) => segment.isInit && segment.id === initSegment.id,
-            );
-            if (index >= 0) {
-              wanted.splice(index, 1);
+            if (wanted[0]?.segment.isInit) {
+              wanted.shift();
             }
           }
           this.trigger("segmentRequestEnded", initSegment);
@@ -806,6 +801,41 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     };
     contentInfo.initSegmentRequest = pendingRequest;
     request.start();
+  }
+}
+
+/**
+ * Re-check the invariants linked to init segments that the SegmentQueue expect
+ * on the queue:
+ * - The init segment should be only in first position
+ * - The init segment should be only the one configured
+ * - The init segment should not be re-asked when it has already been fetched
+ *
+ * If any is not respected, clean-up in place the queue and log the invariant
+ * violation.
+ * @param {Array.<Object>} queue - The whole downloading queue
+ * @param {Object} contentInfo - The `SegmentQueue`'s context for that
+ * content.
+ */
+function removeUnneededInitSegments(
+  queue: IQueuedSegment[],
+  { initSegment, initSegmentLoaded }: ISegmentQueueContentInfo,
+): void {
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const { segment } = queue[i];
+    if (!segment.isInit) {
+      continue;
+    }
+    if (segment.id !== initSegment?.id) {
+      queue.splice(i, 1);
+      log.error("SF", "Ignoring wrong init segment in SegmentQueue");
+    } else if (i !== 0) {
+      queue.splice(i, 1);
+      log.error("SF", "Ignoring init segment after the first queue entry");
+    } else if (initSegmentLoaded) {
+      queue.splice(i, 1);
+      log.warn("SF", "Ignoring init segment, already loaded");
+    }
   }
 }
 
