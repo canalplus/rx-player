@@ -29,7 +29,6 @@ import type {
 } from "../../../transports/index.ts";
 import assert from "../../../utils/assert.ts";
 import EventEmitter from "../../../utils/event_emitter.ts";
-import noop from "../../../utils/noop.ts";
 import objectAssign from "../../../utils/object_assign.ts";
 import SharedReference from "../../../utils/reference.ts";
 import TaskCanceller from "../../../utils/task_canceller.ts";
@@ -273,74 +272,38 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       } else {
         currentContentInfo.mediaAwaitingInit = null;
         mediaAwaitingInit.canceller.cancel("media segment no longer wanted");
-
         if (hasNewerUpdate() || currentCanceller.isUsed()) {
-          return;
-        }
-        if (nextItem === undefined) {
           return;
         }
       }
     }
 
+    const restartQueue = (queueRestartReason: string) =>
+      this._restartMediaSegmentDownloadingQueue(
+        currentContentInfo,
+        queueRestartReason,
+        hasNewerUpdate,
+      );
     const currentSegmentRequest = currentContentInfo.mediaSegmentRequest;
-
+    const type = content.adaptation.type;
     if (nextItem === undefined) {
-      // 1: Nothing wanted
-
       if (currentSegmentRequest === null) {
-        // There's nothing to load but there's already no request pending.
-        return;
+        return; // There's nothing to load but there's already no request pending.
       }
-      log.debug("SF", "no more media segment to request. Cancelling queue.", {
-        type: content.adaptation.type,
-      });
-      this._restartMediaSegmentDownloadingQueue(
-        currentContentInfo,
-        "media segment queue empty",
-        hasNewerUpdate,
-      );
+      log.debug("SF", "no more media segment to request. Cancelling queue.", { type });
+      restartQueue("media segment queue empty");
     } else if (currentSegmentRequest === null) {
-      // 2: Something wanted but no current request
-
-      log.debug("SF", "Media segments now need to be requested. Starting queue.", {
-        type: content.adaptation.type,
-      });
-      this._restartMediaSegmentDownloadingQueue(
-        currentContentInfo,
-        "media segment queue start",
-        hasNewerUpdate,
-      );
-      return;
+      log.debug("SF", "Starting media segment queue.", { type });
+      restartQueue("media segment queue start");
     } else if (currentSegmentRequest.segment.id !== nextItem.segment.id) {
-      // 3: Something wanted but has different segment request
-
-      log.debug("SF", "Next media segment changed, cancelling previous", {
-        type: content.adaptation.type,
-      });
-      this._restartMediaSegmentDownloadingQueue(
-        currentContentInfo,
-        "next media segment changed",
-        hasNewerUpdate,
-      );
-      return;
+      log.debug("SF", "Next media segment changed, restart", { type });
+      restartQueue("next media segment changed");
     } else if (currentSegmentRequest.canceller.isUsed()) {
-      // 4: Same segment wanted but request was in the middle of cancelation
-
-      log.debug("SF", "Wanted media segment request cancelling, restarting", {
-        type: content.adaptation.type,
-      });
-      this._restartMediaSegmentDownloadingQueue(
-        currentContentInfo,
-        "media segment queue segment re-start",
-        hasNewerUpdate,
-      );
-      return;
+      log.debug("SF", "Wanted media segment request cancelling, restarting", { type });
+      restartQueue("media segment queue segment re-start");
     } else if (currentSegmentRequest.priority !== nextItem.priority) {
-      // 5: Same segment wanted but different priority
-
       log.debug("SF", "Priority of next media segment changed, updating", {
-        type: content.adaptation.type,
+        type,
         prevPriority: currentSegmentRequest.priority,
         newPriority: nextItem.priority,
       });
@@ -433,10 +396,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       const canceller = new TaskCanceller(
         "SegmentQueue media segments queue " + content.adaptation.type,
       );
-      const unlinkCanceller =
-        currentCanceller === null
-          ? noop
-          : canceller.linkToSignal(currentCanceller.signal);
+      const unlinkCanceller = canceller.linkToSignal(currentCanceller.signal);
 
       const { segment, priority } = startingSegment;
       const nextMedia = wantedSegments[firstMediaIndex + 1];
@@ -678,10 +638,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     const canceller = new TaskCanceller(
       "SegmentQueue init segment " + content.adaptation.type,
     );
-    const unlinkCanceller =
-      contentInfo.currentCanceller === null
-        ? noop
-        : canceller.linkToSignal(contentInfo.currentCanceller.signal);
+    const unlinkCanceller = canceller.linkToSignal(contentInfo.currentCanceller.signal);
     const context = objectAssign(
       { segment: initSegment, nextSegment: undefined },
       content,
