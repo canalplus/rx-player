@@ -30,7 +30,7 @@ import TaskCanceller from "../../../utils/task_canceller.ts";
  * @param {Object} cancelSignal
  * @returns {Promise}
  */
-export default function loadAndPushSegment(
+export default async function loadAndPushSegment(
   segmentInfo: ISegmentLoaderContent,
   sourceBufferInterface: MainSourceBufferInterface,
   segmentFetcher: ISegmentFetcher<ArrayBuffer | Uint8Array<ArrayBuffer>>,
@@ -39,61 +39,57 @@ export default function loadAndPushSegment(
   const pushOperations: Array<Promise<unknown>> = [];
   const requestCanceller = new TaskCanceller("VTL: Segment load");
   const unlinkCanceller = requestCanceller.linkToSignal(cancelSignal);
-  let parseFailure: unknown;
-  return segmentFetcher(
-    segmentInfo,
-    {
-      onChunk(parseChunk) {
-        if (requestCanceller.isUsed()) {
-          return;
-        }
-        try {
-          const parsed = parseChunk(undefined);
-          let data: BufferSource | null;
-          let timestampOffset: number;
-          const codec = segmentInfo.representation.getMimeTypeString();
-          if (parsed.segmentType === "init") {
-            data = parsed.initializationData;
-            timestampOffset = 0;
-          } else {
-            data = parsed.chunkData;
-            timestampOffset = parsed.chunkOffset;
-          }
-          let pushOperation;
-          if (data === null) {
-            pushOperation = Promise.resolve(null);
-          } else {
-            pushOperation = sourceBufferInterface.appendBuffer(data, {
-              appendWindow: [segmentInfo.period.start, segmentInfo.period.end],
-              timestampOffset,
-              codec,
-            });
-          }
-          pushOperations.push(pushOperation);
-        } catch (error) {
-          parseFailure = error;
-          requestCanceller.cancel("VTL: Segment processing failure");
-        }
-      },
-      onAllChunksReceived() {
-        return;
-      },
-      onRetry(error) {
-        log.warn("VideoThumbnailLoader", "Retrying segment request", error);
-      },
-    },
-    requestCanceller.signal,
-  ).then(
-    () => {
-      unlinkCanceller();
-      if (parseFailure !== undefined) {
-        throw parseFailure;
-      }
-      return Promise.all(pushOperations);
-    },
-    (error: unknown) => {
-      unlinkCanceller();
-      throw parseFailure === undefined ? error : parseFailure;
-    },
-  );
+  try {
+    // Wrap in a promise to let parse-related error go ultimately through the
+    // same rejection path than segmentFetcher-related rejections.
+    await new Promise<void>((resolve, reject) => {
+      segmentFetcher(
+        segmentInfo,
+        {
+          onChunk(parseChunk) {
+            if (requestCanceller.isUsed()) {
+              return;
+            }
+            try {
+              const parsed = parseChunk(undefined);
+              let data: BufferSource | null;
+              let timestampOffset: number;
+              const codec = segmentInfo.representation.getMimeTypeString();
+              if (parsed.segmentType === "init") {
+                data = parsed.initializationData;
+                timestampOffset = 0;
+              } else {
+                data = parsed.chunkData;
+                timestampOffset = parsed.chunkOffset;
+              }
+              let pushOperation;
+              if (data === null) {
+                pushOperation = Promise.resolve(null);
+              } else {
+                pushOperation = sourceBufferInterface.appendBuffer(data, {
+                  appendWindow: [segmentInfo.period.start, segmentInfo.period.end],
+                  timestampOffset,
+                  codec,
+                });
+              }
+              pushOperations.push(pushOperation);
+            } catch (error) {
+              reject(error);
+              requestCanceller.cancel("VTL: Segment processing failure");
+            }
+          },
+          onAllChunksReceived() {
+            return;
+          },
+          onRetry(error) {
+            log.warn("VideoThumbnailLoader", "Retrying segment request", error);
+          },
+        },
+        requestCanceller.signal,
+      ).then(resolve, reject);
+    });
+  } finally {
+    unlinkCanceller();
+  }
+  return Promise.all(pushOperations);
 }
