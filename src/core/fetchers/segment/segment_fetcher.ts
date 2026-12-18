@@ -149,8 +149,7 @@ export default function createSegmentFetcher<TLoadedFormat, TSegmentDataType>({
      * Allows to have an idea of the real duration of the full segment once
      * all chunks have been parsed.
      *
-     * `undefined` if that duration cannot be known: at least one chunk has an
-     * unknown duration or could not be parsed, or the request was retried.
+     * `undefined` if at least one of the parsed chunks has unknown duration.
      */
     let segmentDurationAcc: number | undefined = 0;
 
