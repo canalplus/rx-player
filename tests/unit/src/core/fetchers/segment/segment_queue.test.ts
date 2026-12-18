@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { IPrioritizedSegmentFetcher } from "../../../../../../src/core/fetchers/segment/prioritized_segment_fetcher.ts";
-import SegmentQueue from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
 import type { ISegmentQueueContext } from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
+import SegmentQueue from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
 import { OtherError } from "../../../../../../src/errors/index.ts";
 import type {
   ISegmentParserParsedInitChunk,
@@ -18,7 +18,7 @@ import {
 } from "../../../../mocks/manifest.ts";
 import { createDeferredPromise } from "../../../../mocks/utils.ts";
 
-type Fetcher = IPrioritizedSegmentFetcher<unknown>;
+type PrepareArgs = Parameters<IPrioritizedSegmentFetcher<unknown>["prepareRequest"]>;
 
 const mockLog = vi.hoisted(() => ({
   debug: vi.fn(),
@@ -28,8 +28,8 @@ const mockLog = vi.hoisted(() => ({
 }));
 vi.mock("../../../../../../src/log.ts", () => ({ default: mockLog }));
 
-const mockCreateRequest = vi.fn<Fetcher["createRequest"]>();
-const mockUpdatePriority = vi.fn<Fetcher["updatePriority"]>();
+const mockCreateRequest = vi.fn<(...args: PrepareArgs) => Promise<void> | void>();
+const mockUpdatePriority = vi.fn<(context: PrepareArgs[0], priority: number) => void>();
 
 function makeSegment(id: string, time = 0) {
   return createSegment({ id, time, end: time + 2 });
@@ -66,14 +66,15 @@ function makeInitChunk(initTimescale?: number): ISegmentParserParsedInitChunk<st
   };
 }
 
-/**
- * Build a fake IPrioritizedSegmentFetcher whose `createRequest` delegates to
- * the shared `mockCreateRequest` spy and returns a controllable Promise.
- */
-function makeSegmentFetcher() {
+/** Only starting the prepared request invokes the simulated fetcher. */
+function makeSegmentFetcher(): IPrioritizedSegmentFetcher<unknown> {
   return {
-    createRequest: mockCreateRequest,
-    updatePriority: mockUpdatePriority,
+    prepareRequest: (...args) => ({
+      start: () => {
+        mockCreateRequest(...args)?.catch(args[2].onError);
+      },
+      updatePriority: (priority) => mockUpdatePriority(args[0], priority),
+    }),
   };
 }
 
@@ -97,16 +98,51 @@ describe("SegmentQueue", () => {
   beforeEach(() => {
     fetcher = makeSegmentFetcher();
     interruptedRef = makeInterruptedRef();
-
-    // Default createRequest: return a never-resolving promise so we can
-    // control resolution manually.
-    mockCreateRequest.mockReturnValue(new Promise(noop));
   });
 
   afterEach(() => {
     vi.resetAllMocks();
     vi.restoreAllMocks();
   });
+
+  it.each(["init", "media"] as const)(
+    "owns the %s request before synchronous startup callbacks",
+    (kind) => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const isInit = kind === "init";
+      const wanted = queue.resetForContent(makeContent(), isInit, undefined);
+      const segment = makeSegment(isInit ? "I" : "M");
+      const current = () =>
+        isInit ? queue.getRequestedInitSegment() : queue.getRequestedMediaSegment();
+      const update = (priority: number) => {
+        const item = { segment, priority };
+        wanted.setValue({
+          initSegment: isInit ? item : null,
+          segmentQueue: isInit ? [] : [item],
+        });
+      };
+      let duringStart;
+      mockCreateRequest.mockImplementationOnce((_ctx, _priority, callbacks) => {
+        duringStart = current();
+        update(2);
+        wanted.setValue({ initSegment: null, segmentQueue: [] });
+        update(3);
+        callbacks.onComplete(); // The cancelled request must not clear its replacement.
+        return Promise.resolve();
+      });
+      update(1);
+      expect(duringStart).toBe(segment);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      expect(mockUpdatePriority).toHaveBeenCalledTimes(1);
+      expect(mockUpdatePriority).toHaveBeenCalledWith(
+        mockCreateRequest.mock.calls[0][0],
+        2,
+      );
+      expect(mockCreateRequest.mock.calls[0][3].isCancelled()).toBe(true);
+      expect(mockCreateRequest.mock.calls[1][3].isCancelled()).toBe(false);
+      expect(current()).toBe(segment);
+    },
+  );
 
   describe("constructor / initial state", () => {
     it("initialises with no pending requests", () => {
