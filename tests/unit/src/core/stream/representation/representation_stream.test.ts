@@ -62,16 +62,18 @@ function startRepresentationStream(
   playbackObserver: IReadOnlyPlaybackObserver<IRepresentationStreamPlaybackObservation>,
   canceller: TaskCanceller,
   indexInitialized: boolean,
+  periodStart = 0,
 ) {
+  const updatePriority = vi.fn<(priority: number) => void>();
   const prepareRequest = vi.fn<IPrioritizedSegmentFetcher<unknown>["prepareRequest"]>(
-    () => ({ start: noop, updatePriority: noop }),
+    () => ({ start: noop, updatePriority }),
   );
   const segmentQueue = new SegmentQueue({ prepareRequest }, new SharedReference(false));
   const initSegment = createSegment({ id: "init", isInit: true });
   let initialized = indexInitialized;
   const content = {
     adaptation: new DummyAdaptation(),
-    period: new DummyPeriod(),
+    period: new DummyPeriod({ start: periodStart }),
     manifest: new DummyManifest({ addEventListener: noop }),
     representation: new DummyRepresentation({
       getMimeTypeString: () => "video/mp4",
@@ -118,6 +120,7 @@ function startRepresentationStream(
   );
   return {
     prepareRequest,
+    updatePriority,
     segmentQueue,
     initSegment,
     signalSegmentComplete,
@@ -165,13 +168,25 @@ describe("RepresentationStream", () => {
     vi.resetAllMocks();
   });
 
-  function startStream(indexInitialized: boolean) {
+  function startStream(indexInitialized: boolean, periodStart = 0) {
     return startRepresentationStream(
       playbackObserver.observer,
       canceller,
       indexInitialized,
+      periodStart,
     );
   }
+
+  it("promotes a pending init-only request when playback reaches its Period", () => {
+    mockGetBufferStatus.mockReturnValue(makeBufferStatus([]));
+    const { prepareRequest, updatePriority } = startStream(false, 30);
+    expect(prepareRequest.mock.calls[0][1]).toBeGreaterThan(0);
+
+    playbackObserver.emit(makeObservation(30));
+
+    expect(updatePriority).toHaveBeenCalledWith(0);
+    expect(prepareRequest).toHaveBeenCalledTimes(1);
+  });
 
   it("waits for the only pending init request to end before non-urgent termination", () => {
     mockGetBufferStatus.mockReturnValue(makeBufferStatus([]));
