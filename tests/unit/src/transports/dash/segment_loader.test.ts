@@ -6,7 +6,10 @@ import type {
   ISegmentContext,
   ISegmentLoaderCallbacks,
 } from "../../../../../src/transports/types.ts";
-import TaskCanceller from "../../../../../src/utils/task_canceller.ts";
+import TaskCanceller, {
+  CancellationError,
+} from "../../../../../src/utils/task_canceller.ts";
+import { createSegment } from "../../../mocks/manifest.ts";
 
 describe("DASH segment loader", () => {
   it("should call the custom segmentLoader in low-latency mode", async () => {
@@ -228,6 +231,30 @@ describe("DASH segment loader", () => {
     ).rejects.toMatchObject({ message: "Custom error", canRetry: true });
   });
 
+  it("should reject on cancellation even if the custom loader's abort throws", async () => {
+    const customSegmentLoader: ICustomSegmentLoader = () => {
+      return () => {
+        throw new Error("Abort failed");
+      };
+    };
+    const loader = generateSegmentLoader({
+      lowLatencyMode: true,
+      segmentLoader: customSegmentLoader,
+    });
+    const canceller = new TaskCanceller("test");
+
+    const request = loader(
+      { baseUrl: "https://example.com/", id: "cdn" },
+      createSegmentContext(),
+      { cmcdPayload: undefined },
+      canceller.signal,
+      createCallbacks(),
+    );
+    canceller.cancel("test");
+
+    await expect(request).rejects.toBeInstanceOf(CancellationError);
+  });
+
   it("should format an error synchronously thrown by the custom loader", async () => {
     const customSegmentLoader: ICustomSegmentLoader = () => {
       throw new Error("Synchronous custom error");
@@ -254,17 +281,7 @@ describe("DASH segment loader", () => {
 
 function createSegmentContext(): ISegmentContext {
   return {
-    segment: {
-      id: "segment",
-      isInit: false,
-      time: 0,
-      end: 4,
-      duration: 4,
-      timescale: 1,
-      complete: true,
-      privateInfos: {},
-      url: "segment.m4s",
-    },
+    segment: createSegment({ id: "segment", end: 4, duration: 4, url: "segment.m4s" }),
     type: "video",
     language: undefined,
     isLive: true,
