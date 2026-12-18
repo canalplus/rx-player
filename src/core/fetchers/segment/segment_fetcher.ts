@@ -149,7 +149,8 @@ export default function createSegmentFetcher<TLoadedFormat, TSegmentDataType>({
      * Allows to have an idea of the real duration of the full segment once
      * all chunks have been parsed.
      *
-     * `undefined` if at least one of the parsed chunks has unknown duration.
+     * `undefined` if that duration cannot be known: at least one chunk has an
+     * unknown duration or could not be parsed, or the request was retried.
      */
     let segmentDurationAcc: number | undefined = 0;
 
@@ -342,6 +343,8 @@ export default function createSegmentFetcher<TLoadedFormat, TSegmentDataType>({
           }
           return parsed;
         } catch (error) {
+          // Just invalidate segmentDurationAcc, we don't know if we can trust it anymore
+          segmentDurationAcc = undefined;
           throw formatError(error, {
             defaultCode: "PIPELINE_PARSE_ERROR",
             defaultReason: "Unknown parsing error",
@@ -358,9 +361,12 @@ export default function createSegmentFetcher<TLoadedFormat, TSegmentDataType>({
       // TODO When retrying a chunked request after chunks have already been
       // communicated, those same chunks may be parsed and pushed again. This
       // can also repeat parsing side-effects such as inband events, predicted
-      // segments and Manifest refreshes. `segmentDurationAcc` and pending
-      // progress information also currently contain data from the previous
-      // request attempt.
+      // segments and Manifest refreshes. Pending progress information also
+      // currently contain data from the previous request attempt.
+
+      // Chunks from the previous attempt may be parsed again or in addition to
+      // the new ones: we cannot rely on the accumulated duration anymore.
+      segmentDurationAcc = undefined;
       fetcherCallbacks.onRetry(errorSelector(err));
     }
 
