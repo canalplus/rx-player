@@ -410,7 +410,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
            * Callback called when the request has to be interrupted and
            * restarted later.
            */
-          beforeInterrupted() {
+          onInterrupted() {
             log.info("SF", "segment request interrupted temporarly.", {
               segmentId: segment.id,
               segmentTime: segment.time,
@@ -505,7 +505,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
            * Callback called right after the request ended but before the next
            * requests are scheduled. It is used to schedule the next segment.
            */
-          beforeEnded: (): void => {
+          onComplete: (): void => {
             if (isComplete) {
               return;
             }
@@ -592,12 +592,12 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         onRetry: (err: IPlayerError): void => {
           this.trigger("requestRetry", { segment, error: err });
         },
-        beforeInterrupted: () => {
+        onInterrupted: () => {
           log.info("SF", "init segment request interrupted temporarly.", {
             segmentId: segment.id,
           });
         },
-        beforeEnded: () => {
+        onComplete: () => {
           unlinkCanceller();
           contentInfo.initSegmentRequest = null;
           isComplete = true;
