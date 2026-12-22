@@ -445,6 +445,26 @@ function parseCompleteIntermediateRepresentation(
   if (refreshUrls.length === 0 && manifestUrl !== undefined) {
     refreshUrls.push({ baseUrl: manifestUrl, id: undefined });
   }
+
+  let chainedManifests: null | string[] = null;
+  for (const prop of ["EssentialProperty", "SupplementalProperty"] as const) {
+    if (Array.isArray(mpdIR.children[prop])) {
+      const propChainedManifests = mpdIR.children[prop].reduce((acc: string[], s) => {
+        if (
+          s.attributes.schemeIdUri === "urn:mpeg:dash:chaining:2016" &&
+          s.attributes.value !== undefined
+        ) {
+          acc.push(s.attributes.value);
+        }
+        return acc;
+      }, []);
+      if (propChainedManifests.length > 0) {
+        chainedManifests = chainedManifests ?? [];
+        chainedManifests.push(...propChainedManifests);
+      }
+    }
+  }
+
   const parsedMPD: IParsedManifest = {
     availabilityStartTime,
     clockOffset: args.externalClockOffset,
@@ -462,6 +482,7 @@ function parseCompleteIntermediateRepresentation(
       maximumTimeData,
     },
     lifetime,
+    chainedManifests,
   };
 
   return { type: "done", value: { parsed: parsedMPD, warnings } };
