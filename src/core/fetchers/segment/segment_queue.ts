@@ -271,7 +271,6 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           return;
         }
         if (nextItem === undefined) {
-          this.trigger("emptyQueue", null);
           return;
         }
       }
@@ -422,7 +421,6 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       const startingSegment = wantedSegments[firstMediaIndex];
       if (startingSegment === undefined) {
         contentInfo.mediaSegmentRequest = null;
-        this.trigger("emptyQueue", null);
         return;
       }
       const { mediaAwaitingInit } = contentInfo;
@@ -501,7 +499,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         }
         const currentQueue = downloadQueue.getValue();
         if (!currentQueue.some((item) => !item.segment.isInit)) {
-          this.trigger("emptyQueue", null);
+          if (shouldEmitQueueEnded(contentInfo)) {
+            this.trigger("queueEnded", null);
+          }
           return;
         }
         recursivelyRequestSegments();
@@ -761,6 +761,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             }
           }
           this.trigger("segmentRequestEnded", initSegment);
+          if (shouldEmitQueueEnded(contentInfo)) {
+            this.trigger("queueEnded", null);
+          }
         },
         onChunk: (parse): void => {
           if (isObsolete()) {
@@ -806,6 +809,22 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     contentInfo.initSegmentRequest = pendingRequest;
     request.start();
   }
+}
+
+/**
+ * Returns `true` if the queue is empty, no request (init or media) is still in
+ * flight and the content isn't stopped: `queueEnded` can then be emitted.
+ * @param {Object} contentInfo
+ * @returns {boolean}
+ */
+function shouldEmitQueueEnded(contentInfo: ISegmentQueueContentInfo): boolean {
+  return (
+    !contentInfo.currentCanceller.isUsed() &&
+    contentInfo.downloadQueue.getValue().length === 0 &&
+    contentInfo.initSegmentRequest === null &&
+    contentInfo.mediaSegmentRequest === null &&
+    contentInfo.mediaAwaitingInit === null
+  );
 }
 
 function isMediaSegmentFinishing(contentInfo: ISegmentQueueContentInfo): boolean {
@@ -884,10 +903,12 @@ export interface ISegmentQueueEvent<T> {
    */
   requestRetry: IRequestRetryPayload;
   /**
-   * Notify that the media segment queue is now empty.
-   * This can be used to re-check if any segment are now needed.
+   * Sent once the queue is empty and no segment request is pending anymore.
+   *
+   * Always sent after the `segmentRequestEnded` event for the last loaded
+   * segment.
    */
-  emptyQueue: null;
+  queueEnded: null;
   /**
    * Notify that a fatal error happened (such as request failures), which has
    * completely stopped the downloading queue.
