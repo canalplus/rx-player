@@ -138,9 +138,8 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * @param {string | undefined} reason - Human-inspectable reason behind the
    * reset. Used for debugging matters, especially for debug log
    * inspection.
-   * @returns {Object} - Reference to the wanted segments. The first media
-   * segment determines the priority of init, if still needed. With no wanted
-   * media, include the configured init segment to request it on its own.
+   * @returns {Object} - Reference to the wanted segments. Init takes the more
+   * urgent priority of its own entry and the first wanted media segment.
    * Always update it through `setValue` with a new array: modifying the
    * current array in place is not supported.
    */
@@ -355,20 +354,19 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       return;
     }
     const mediaPriority = arrayFind(next, ({ segment }) => !segment.isInit)?.priority;
-    if (initSegmentRequest !== null) {
-      if (mediaPriority !== undefined && mediaPriority !== initSegmentRequest.priority) {
-        initSegmentRequest.priority = mediaPriority;
-        initSegmentRequest.request.updatePriority(mediaPriority);
-      }
+    const initPriority = arrayFind(
+      next,
+      ({ segment }) => segment.isInit && segment.id === initSegment.id,
+    )?.priority;
+    if (initPriority === undefined && mediaPriority === undefined) {
       return;
     }
-    // An explicit init entry supplies a priority when there is no media yet.
-    const priority =
-      mediaPriority ??
-      arrayFind(next, ({ segment }) => segment.isInit && segment.id === initSegment.id)
-        ?.priority;
-    if (priority !== undefined) {
+    const priority = Math.min(initPriority ?? Infinity, mediaPriority ?? Infinity);
+    if (initSegmentRequest === null) {
       this._startInitSegmentRequest(currentContentInfo, initSegment, priority);
+    } else if (priority !== initSegmentRequest.priority) {
+      initSegmentRequest.priority = priority;
+      initSegmentRequest.request.updatePriority(priority);
     }
   }
 
