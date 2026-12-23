@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { IPrioritizedSegmentFetcher } from "../../../../../../src/core/fetchers/segment/prioritized_segment_fetcher.ts";
-import SegmentQueue from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
 import type { ISegmentQueueContext } from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
+import SegmentQueue from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
 import { OtherError } from "../../../../../../src/errors/index.ts";
 import type {
   ISegmentParserParsedInitChunk,
@@ -18,7 +18,7 @@ import {
 } from "../../../../mocks/manifest.ts";
 import { createDeferredPromise } from "../../../../mocks/utils.ts";
 
-type Fetcher = IPrioritizedSegmentFetcher<unknown>;
+type PrepareArgs = Parameters<IPrioritizedSegmentFetcher<unknown>["prepareRequest"]>;
 
 const mockLog = vi.hoisted(() => ({
   debug: vi.fn(),
@@ -28,8 +28,8 @@ const mockLog = vi.hoisted(() => ({
 }));
 vi.mock("../../../../../../src/log.ts", () => ({ default: mockLog }));
 
-const mockCreateRequest = vi.fn<Fetcher["createRequest"]>();
-const mockUpdatePriority = vi.fn<Fetcher["updatePriority"]>();
+const mockCreateRequest = vi.fn<(...args: PrepareArgs) => Promise<void> | void>();
+const mockUpdatePriority = vi.fn<(context: PrepareArgs[0], priority: number) => void>();
 
 function makeSegment(id: string, time = 0) {
   return createSegment({ id, time, end: time + 2 });
@@ -66,14 +66,15 @@ function makeInitChunk(initTimescale?: number): ISegmentParserParsedInitChunk<st
   };
 }
 
-/**
- * Build a fake IPrioritizedSegmentFetcher whose `createRequest` delegates to
- * the shared `mockCreateRequest` spy and returns a controllable Promise.
- */
-function makeSegmentFetcher() {
+/** Only starting the prepared request invokes the simulated fetcher. */
+function makeSegmentFetcher(): IPrioritizedSegmentFetcher<unknown> {
   return {
-    createRequest: mockCreateRequest,
-    updatePriority: mockUpdatePriority,
+    prepareRequest: (context, priority, callbacks, signal) => ({
+      start: () => {
+        mockCreateRequest(context, priority, callbacks, signal)?.catch(callbacks.onError);
+      },
+      updatePriority: (newPriority) => mockUpdatePriority(context, newPriority),
+    }),
   };
 }
 
@@ -103,15 +104,79 @@ describe("SegmentQueue", () => {
   beforeEach(() => {
     fetcher = makeSegmentFetcher();
     interruptedRef = makeInterruptedRef();
-
-    // Default createRequest: return a never-resolving promise so we can
-    // control resolution manually.
-    mockCreateRequest.mockReturnValue(new Promise(noop));
   });
 
   afterEach(() => {
     vi.resetAllMocks();
     vi.restoreAllMocks();
+  });
+
+  it("owns the init request before synchronous startup callbacks", () => {
+    const content = makeContent();
+    const queue = new SegmentQueue(fetcher, interruptedRef);
+    const wanted = queue.resetForContent(content, true, undefined);
+    const segment = makeSegment("I");
+    const update = (priority: number) => {
+      const item = { segment, priority };
+      wanted.setValue({
+        initSegment: item,
+        segmentQueue: [],
+      });
+    };
+    let duringStart;
+    mockCreateRequest.mockImplementationOnce((_ctx, _priority, callbacks) => {
+      duringStart = queue.getRequestedInitSegment();
+      update(2);
+      wanted.setValue({ initSegment: null, segmentQueue: [] });
+      update(3);
+      callbacks.onComplete(); // The cancelled request must not clear its replacement.
+      return Promise.resolve();
+    });
+    update(1);
+    expect(duringStart).toBe(segment);
+    expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+    expect(mockUpdatePriority).toHaveBeenCalledTimes(1);
+    expect(mockUpdatePriority).toHaveBeenCalledWith(
+      { ...content, segment, nextSegment: undefined },
+      2,
+    );
+    expect(getRequestSignal(0).isCancelled()).toBe(true);
+    expect(getRequestSignal(1).isCancelled()).toBe(false);
+    expect(queue.getRequestedInitSegment()).toBe(segment);
+  });
+
+  it("owns the media request before synchronous startup callbacks", () => {
+    const content = makeContent();
+    const queue = new SegmentQueue(fetcher, interruptedRef);
+    const wanted = queue.resetForContent(content, false, undefined);
+    const segment = makeSegment("M");
+    const update = (priority: number) => {
+      const item = { segment, priority };
+      wanted.setValue({
+        initSegment: null,
+        segmentQueue: [item],
+      });
+    };
+    let duringStart;
+    mockCreateRequest.mockImplementationOnce((_ctx, _priority, callbacks) => {
+      duringStart = queue.getRequestedMediaSegment();
+      update(2);
+      wanted.setValue({ initSegment: null, segmentQueue: [] });
+      update(3);
+      callbacks.onComplete(); // The cancelled request must not clear its replacement.
+      return Promise.resolve();
+    });
+    update(1);
+    expect(duringStart).toBe(segment);
+    expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+    expect(mockUpdatePriority).toHaveBeenCalledTimes(1);
+    expect(mockUpdatePriority).toHaveBeenCalledWith(
+      { ...content, segment, nextSegment: undefined },
+      2,
+    );
+    expect(getRequestSignal(0).isCancelled()).toBe(true);
+    expect(getRequestSignal(1).isCancelled()).toBe(false);
+    expect(queue.getRequestedMediaSegment()).toBe(segment);
   });
 
   describe("constructor / initial state", () => {
