@@ -158,16 +158,7 @@ export default class TaskPrioritizer<T> {
       } else {
         // We can start the task right away
         newTask.trigger();
-        if (this._isRunningHighPriorityTasks()) {
-          // Note: we want to begin interrupting low-priority tasks just
-          // after starting the current one because the interrupting
-          // logic can call external code.
-          // This would mean re-entrancy, itself meaning that some weird
-          // half-state could be reached unless we're very careful.
-          // To be sure no harm is done, we put that code at the last
-          // possible position.
-          this._interruptCancellableTasks();
-        }
+        this._runInterruptionCheck();
       }
 
       return () => this._endTask(newTask);
@@ -223,26 +214,7 @@ export default class TaskPrioritizer<T> {
       }
 
       this._findAndRunWaitingQueueTask(waitingQueueIndex);
-
-      if (this._isRunningHighPriorityTasks()) {
-        // Re-check to cancel every "cancellable" pending task
-        //
-        // Note: We start the task before interrupting cancellable tasks on
-        // purpose.
-        // Because both `_findAndRunWaitingQueueTask` and
-        // `_interruptCancellableTasks` can emit events and thus call external
-        // code, we could retrieve ourselves in a very weird state at this point
-        //
-        // By starting the task first, we ensure that this is manageable:
-        // `_getMinPendingPriority()` has already been updated to the right value at
-        // the time we reached external code, the priority of the current
-        // Task has just been updated, and `_interruptCancellableTasks`
-        // will ensure that we're basing ourselves on the last `priority` value
-        // each time.
-        // Doing it in the reverse order is an order of magnitude more difficult
-        // to write and to reason about.
-        this._interruptCancellableTasks();
-      }
+      this._runInterruptionCheck();
       return;
     }
     const pendingTasksIndex = _findTaskIndex(promise, this._pendingTasks);
@@ -274,11 +246,7 @@ export default class TaskPrioritizer<T> {
       this._loopThroughWaitingQueue();
     }
 
-    if (this._isRunningHighPriorityTasks()) {
-      // Always interrupt cancellable tasks after all other side-effects, to
-      // avoid re-entrancy issues
-      this._interruptCancellableTasks();
-    }
+    this._runInterruptionCheck();
   }
 
   /**
@@ -314,9 +282,10 @@ export default class TaskPrioritizer<T> {
     }
   }
 
-  /** Interrupt eligible low-priority tasks and move them back to the waiting queue. */
-  private _interruptCancellableTasks(): void {
-    while (true) {
+  /** Interrupt eligible low-priority tasks while urgent work is still pending. */
+  private _runInterruptionCheck(): void {
+    // Interrupting one task can change priorities or cancel the last urgent task.
+    while (this._isRunningHighPriorityTasks()) {
       const index = arrayFindIndex(
         this._pendingTasks,
         (pending) =>
