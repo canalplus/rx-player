@@ -1,13 +1,15 @@
 import { describe, it, expect, vi } from "vitest";
-import type { ITaskFn } from "../../../../../../src/core/fetchers/segment/task_prioritizer.ts";
+import type {
+  ITaskFn,
+  ITaskPrioritizerCallbacks,
+} from "../../../../../../src/core/fetchers/segment/task_prioritizer.ts";
 import TaskPrioritizer from "../../../../../../src/core/fetchers/segment/task_prioritizer.ts";
 import noop from "../../../../../../src/utils/noop.ts";
 import SharedReference from "../../../../../../src/utils/reference.ts";
-import type {
+import type { CancellationSignal } from "../../../../../../src/utils/task_canceller.ts";
+import TaskCanceller, {
   CancellationError,
-  CancellationSignal,
 } from "../../../../../../src/utils/task_canceller.ts";
-import TaskCanceller from "../../../../../../src/utils/task_canceller.ts";
 import { createDeferredPromise } from "../../../../mocks/utils.ts";
 
 const noInterruptionBlock = new SharedReference(false);
@@ -286,7 +288,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     let was3Ended = false;
     const taskCanceller = new TaskCanceller(undefined);
 
-    prioritizer
+    const prom1 = prioritizer
       .create(
         task1,
         10,
@@ -296,10 +298,10 @@ describe("SegmentFetchers TaskPrioritizer", () => {
             was1Interrupted++;
           },
           onComplete() {
-            was1Ended = true;
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(0);
             expect(task3).toHaveBeenCalledTimes(0);
+            was1Ended = true;
           },
         },
         taskCanceller.signal,
@@ -308,9 +310,9 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(val).toEqual(1);
         expect(was1Interrupted).toEqual(0);
         expect(was1Ended).toEqual(true);
-      }, noop);
+      });
 
-    prioritizer
+    const prom2 = prioritizer
       .create(
         task2,
         15,
@@ -320,10 +322,10 @@ describe("SegmentFetchers TaskPrioritizer", () => {
             was2Interrupted++;
           },
           onComplete() {
-            was2Ended = true;
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(0);
+            was2Ended = true;
           },
         },
         taskCanceller.signal,
@@ -334,9 +336,9 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(was1Ended).toEqual(true);
         expect(was2Interrupted).toEqual(0);
         expect(was2Ended).toEqual(true);
-      }, noop);
+      });
 
-    const prom = prioritizer
+    const prom3 = prioritizer
       .create(
         task3,
         20,
@@ -346,10 +348,10 @@ describe("SegmentFetchers TaskPrioritizer", () => {
             was3Interrupted++;
           },
           onComplete() {
-            was3Ended = true;
             expect(task1).toHaveBeenCalledTimes(1);
             expect(task2).toHaveBeenCalledTimes(1);
             expect(task3).toHaveBeenCalledTimes(1);
+            was3Ended = true;
           },
         },
         taskCanceller.signal,
@@ -366,7 +368,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     expect(task1).toHaveBeenCalledTimes(1);
     expect(task2).toHaveBeenCalledTimes(0);
     expect(task3).toHaveBeenCalledTimes(0);
-    return prom;
+    return Promise.all([prom1, prom2, prom3]);
   });
 
   it("should interrupt low-priority tasks when high-priority ones are created", () => {
@@ -384,7 +386,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     let was3Ended = false;
     const taskCanceller = new TaskCanceller(undefined);
 
-    const prom = prioritizer
+    const prom1 = prioritizer
       .create(
         task1,
         25,
@@ -415,7 +417,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(was1Ended).toEqual(true);
       });
 
-    prioritizer
+    const prom2 = prioritizer
       .create(
         task2,
         1,
@@ -441,9 +443,9 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(val).toEqual(2);
         expect(was2Interrupted).toEqual(0);
         expect(was2Ended).toEqual(true);
-      }, noop);
+      });
 
-    prioritizer
+    const prom3 = prioritizer
       .create(
         task3,
         10,
@@ -469,11 +471,11 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(val).toEqual(3);
         expect(was3Interrupted).toEqual(0);
         expect(was3Ended).toEqual(true);
-      }, noop);
+      });
     expect(task1).toHaveBeenCalledTimes(1);
     expect(task2).toHaveBeenCalledTimes(1);
     expect(task3).toHaveBeenCalledTimes(0);
-    return prom;
+    return Promise.all([prom1, prom2, prom3]);
   });
 
   it("should be able to update a priority", () => {
@@ -491,7 +493,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     let was3Ended = false;
     const taskCanceller = new TaskCanceller(undefined);
 
-    const prom = prioritizer
+    const prom1 = prioritizer
       .create(
         task1,
         25,
@@ -522,7 +524,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(was1Ended).toEqual(true);
       });
 
-    prioritizer
+    const prom2 = prioritizer
       .create(
         task2,
         26,
@@ -548,9 +550,9 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(val).toEqual(2);
         expect(was2Interrupted).toEqual(0);
         expect(was2Ended).toEqual(true);
-      }, noop);
+      });
 
-    prioritizer
+    const prom3 = prioritizer
       .create(
         task3,
         10,
@@ -576,7 +578,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(val).toEqual(3);
         expect(was3Interrupted).toEqual(0);
         expect(was3Ended).toEqual(true);
-      }, noop);
+      });
 
     expect(task1).toHaveBeenCalledTimes(1);
     expect(task2).toHaveBeenCalledTimes(0);
@@ -586,10 +588,10 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     expect(task1).toHaveBeenCalledTimes(1);
     expect(task2).toHaveBeenCalledTimes(1);
     expect(task3).toHaveBeenCalledTimes(1);
-    return prom;
+    return Promise.all([prom1, prom2, prom3]);
   });
 
-  it("should restart interrupted task if given the right priority", () => {
+  it("should restart interrupted task if given the right priority", async () => {
     const task1 = vi.fn(generateTaskFunction(1));
     const task2 = vi.fn(generateTaskFunction(2));
     const task3 = vi.fn(generateTaskFunction(3));
@@ -604,7 +606,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     let was3Ended = false;
     const taskCanceller = new TaskCanceller(undefined);
 
-    const prom = prioritizer
+    const prom1 = prioritizer
       .create(
         task1,
         25,
@@ -633,7 +635,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(was1Ended).toEqual(true);
       });
 
-    prioritizer
+    const prom2 = prioritizer
       .create(
         task2,
         2,
@@ -659,9 +661,9 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(val).toEqual(2);
         expect(was2Interrupted).toEqual(0);
         expect(was2Ended).toEqual(true);
-      }, noop);
+      });
 
-    prioritizer
+    const prom3 = prioritizer
       .create(
         task3,
         10,
@@ -687,14 +689,15 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(val).toEqual(3);
         expect(was3Interrupted).toEqual(0);
         expect(was3Ended).toEqual(true);
-      }, noop);
+      });
+    await Promise.resolve();
     expect(task1).toHaveBeenCalledTimes(2);
     expect(task2).toHaveBeenCalledTimes(1);
     expect(task3).toHaveBeenCalledTimes(0);
-    return prom;
+    return Promise.all([prom1, prom2, prom3]);
   });
 
-  it("should be able to update the priority of pending tasks", () => {
+  it("should be able to update the priority of pending tasks", async () => {
     const task1 = vi.fn(generateTaskFunction(1));
     const task2 = vi.fn(generateTaskFunction(2));
     const task3 = vi.fn(generateTaskFunction(3));
@@ -709,7 +712,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     let was3Ended = false;
     const taskCanceller = new TaskCanceller(undefined);
 
-    const prom = prioritizer
+    const prom1 = prioritizer
       .create(
         task1,
         25,
@@ -739,7 +742,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(was1Ended).toEqual(true);
       });
 
-    prioritizer
+    const prom2 = prioritizer
       .create(
         task2,
         2,
@@ -766,9 +769,9 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(val).toEqual(2);
         expect(was2Interrupted).toEqual(1);
         expect(was2Ended).toEqual(true);
-      }, noop);
+      });
 
-    prioritizer
+    const prom3 = prioritizer
       .create(
         task3,
         10,
@@ -794,7 +797,8 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(val).toEqual(3);
         expect(was3Interrupted).toEqual(0);
         expect(was3Ended).toEqual(true);
-      }, noop);
+      });
+    await Promise.resolve();
     expect(task1).toHaveBeenCalledTimes(2);
     expect(task2).toHaveBeenCalledTimes(1);
     expect(task3).toHaveBeenCalledTimes(0);
@@ -803,16 +807,17 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     expect(was3Interrupted).toEqual(0);
 
     prioritizer.updatePriority(task2, 25);
+    await Promise.resolve();
     expect(task1).toHaveBeenCalledTimes(2);
     expect(task2).toHaveBeenCalledTimes(1);
     expect(task3).toHaveBeenCalledTimes(0);
     expect(was1Interrupted).toEqual(1);
     expect(was2Interrupted).toEqual(1);
     expect(was3Interrupted).toEqual(0);
-    return prom;
+    return Promise.all([prom1, prom2, prom3]);
   });
 
-  it("should be able to interrupt a task after a priority update on a pending task", () => {
+  it("should be able to interrupt a task after a priority update on a pending task", async () => {
     const task1 = vi.fn(generateTaskFunction(1));
     const task2 = vi.fn(generateTaskFunction(2));
     const prioritizer = new TaskPrioritizer({
@@ -824,7 +829,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     let was2Ended = false;
     const taskCanceller = new TaskCanceller(undefined);
 
-    const prom = prioritizer
+    const prom1 = prioritizer
       .create(
         task1,
         25,
@@ -850,7 +855,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(was1Ended).toEqual(true);
       });
 
-    prioritizer
+    const prom2 = prioritizer
       .create(
         task2,
         25,
@@ -874,18 +879,19 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(val).toEqual(2);
         expect(was2Interrupted).toEqual(0);
         expect(was2Ended).toEqual(true);
-      }, noop);
+      });
     expect(task1).toHaveBeenCalledTimes(1);
     expect(task2).toHaveBeenCalledTimes(1);
     expect(was1Interrupted).toEqual(0);
     expect(was2Interrupted).toEqual(0);
 
     prioritizer.updatePriority(task2, 5);
+    await Promise.resolve();
     expect(task1).toHaveBeenCalledTimes(1);
     expect(task2).toHaveBeenCalledTimes(1);
     expect(was1Interrupted).toEqual(1);
     expect(was2Interrupted).toEqual(0);
-    return prom;
+    return Promise.all([prom1, prom2]);
   });
 
   it("should not start right away an updated task which has still not the priority", () => {
@@ -900,7 +906,7 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     let was2Ended = false;
     const taskCanceller = new TaskCanceller(undefined);
 
-    prioritizer
+    const prom1 = prioritizer
       .create(
         task1,
         15,
@@ -924,9 +930,9 @@ describe("SegmentFetchers TaskPrioritizer", () => {
         expect(val).toEqual(1);
         expect(was1Interrupted).toEqual(0);
         expect(was1Ended).toEqual(true);
-      }, noop);
+      });
 
-    const prom = prioritizer
+    const prom2 = prioritizer
       .create(
         task2,
         19,
@@ -961,11 +967,133 @@ describe("SegmentFetchers TaskPrioritizer", () => {
     expect(task2).toHaveBeenCalledTimes(0);
     expect(was1Interrupted).toEqual(0);
     expect(was2Interrupted).toEqual(0);
-    return prom;
+    return Promise.all([prom1, prom2]);
   });
 });
 
+/**
+ * Create a task which resolves with `id` after 10ms.
+ *
+ * It adds to `events`:
+ *   - "<id> started" each time it is started,
+ *   - "<id> aborted" each time one of its runs is aborted.
+ *
+ * `hooks.onStart` and `hooks.onAbort` are called synchronously with the number
+ * of the corresponding run (starting at `1`), respectively when a run starts
+ * (before registering to its `CancellationSignal`) and when it is aborted.
+ * @param {number} id
+ * @param {Array.<string>} events
+ * @param {Object} [hooks]
+ * @returns {Function}
+ */
+function createEventTask(
+  id: number,
+  events: string[],
+  hooks: {
+    onStart?: (run: number) => void;
+    onAbort?: (run: number) => void;
+  } = {},
+): ITaskFn<number> {
+  let runs = 0;
+  return (cancelSignal: CancellationSignal) => {
+    const run = ++runs;
+    events.push(`${id} started`);
+    hooks.onStart?.(run);
+    return new Promise((resolve, reject) => {
+      const timeoutId = setTimeout(() => resolve(id), 10);
+      cancelSignal.register((err: CancellationError) => {
+        clearTimeout(timeoutId);
+        events.push(`${id} aborted`);
+        hooks.onAbort?.(run);
+        reject(err);
+      });
+    });
+  };
+}
+
+/**
+ * Create callbacks adding "<id> onInterrupted" and "<id> onComplete" to
+ * `events` when they are called, then calling the corresponding hook if set.
+ * @param {number} id
+ * @param {Array.<string>} events
+ * @param {Object} [hooks]
+ * @returns {Object}
+ */
+function createEventCallbacks(
+  id: number,
+  events: string[],
+  hooks: Partial<ITaskPrioritizerCallbacks> = {},
+): ITaskPrioritizerCallbacks {
+  return {
+    onInterrupted() {
+      events.push(`${id} onInterrupted`);
+      hooks.onInterrupted?.();
+    },
+    onComplete() {
+      events.push(`${id} onComplete`);
+      hooks.onComplete?.();
+    },
+  };
+}
+
 describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
+  it("keeps a running task when both priorities are raised in the same stack", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const { signal } = new TaskCanceller(undefined);
+    const events: string[] = [];
+    const running = createEventTask(1, events);
+    const waiting = createEventTask(2, events);
+    const first = prioritizer.create(
+      running,
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events),
+      signal,
+    );
+    const second = prioritizer.create(
+      waiting,
+      30,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      signal,
+    );
+    expect(events).toEqual(["1 started"]);
+
+    prioritizer.updatePriority(waiting, 1);
+    expect(events).toEqual(["1 started", "2 started"]);
+    prioritizer.updatePriority(running, 1);
+    await Promise.all([first, second]);
+    expect(events).toEqual(["1 started", "2 started", "1 onComplete", "2 onComplete"]);
+  });
+
+  it("keeps a running task when the urgent task is cancelled before the check", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const events: string[] = [];
+    const low = prioritizer.create(
+      createEventTask(1, events),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events),
+      new TaskCanceller(undefined).signal,
+    );
+    const canceller = new TaskCanceller(undefined);
+    const high = prioritizer.create(
+      createEventTask(2, events),
+      1,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    canceller.cancel(undefined);
+    await expect(high).rejects.toBeInstanceOf(CancellationError);
+    expect(await low).toBe(1);
+    expect(events).toEqual(["1 started", "2 started", "2 aborted", "1 onComplete"]);
+  });
+
   it("ignores an old success whose handler runs after the replacement starts", async () => {
     const prioritizer = new TaskPrioritizer<number>({
       prioritySteps: { high: 5, low: 20 },
@@ -1109,14 +1237,763 @@ describe("SegmentFetchers TaskPrioritizer - re-entrancy", () => {
       signal,
     );
     await Promise.resolve();
+    oldRun.reject(new Error("network"));
     expect(onInterrupted).toHaveBeenCalledTimes(1);
 
-    oldRun.reject(new Error("network"));
     highRun.resolve(0);
-
     expect(await high).toBe(0);
     expect(await result).toBe(2);
     expect(low).toHaveBeenCalledTimes(2);
+  });
+
+  it("should handle a high-priority task created from `onInterrupted`", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    let prom4: Promise<number> | undefined;
+    let hasCreated = false;
+
+    const prom1 = prioritizer.create(
+      createEventTask(1, events),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events, {
+        onInterrupted() {
+          if (!hasCreated) {
+            hasCreated = true;
+            prom4 = prioritizer.create(
+              createEventTask(4, events),
+              1,
+              noInterruptionBlock,
+              createEventCallbacks(4, events),
+              canceller.signal,
+            );
+          }
+        },
+      }),
+      canceller.signal,
+    );
+    const prom2 = prioritizer.create(
+      createEventTask(2, events),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    const prom3 = prioritizer.create(
+      createEventTask(3, events),
+      1,
+      noInterruptionBlock,
+      createEventCallbacks(3, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual([
+      "1 started",
+      "2 started",
+      "3 started",
+      "1 aborted",
+      "1 onInterrupted",
+      "4 started",
+      "2 aborted",
+      "2 onInterrupted",
+    ]);
+
+    expect(await Promise.all([prom1, prom2, prom3, prom4])).toEqual([1, 2, 3, 4]);
+    expect(events.slice(8)).toEqual([
+      "3 onComplete",
+      "4 onComplete",
+      "1 started",
+      "2 started",
+      "1 onComplete",
+      "2 onComplete",
+    ]);
+  });
+
+  it("should handle a high-priority task created from an abort listener", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    let prom4: Promise<number> | undefined;
+
+    const prom1 = prioritizer.create(
+      createEventTask(1, events, {
+        onAbort(run) {
+          if (run === 1) {
+            prom4 = prioritizer.create(
+              createEventTask(4, events),
+              1,
+              noInterruptionBlock,
+              createEventCallbacks(4, events),
+              canceller.signal,
+            );
+          }
+        },
+      }),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events),
+      canceller.signal,
+    );
+    const prom2 = prioritizer.create(
+      createEventTask(2, events),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    const prom3 = prioritizer.create(
+      createEventTask(3, events),
+      1,
+      noInterruptionBlock,
+      createEventCallbacks(3, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual([
+      "1 started",
+      "2 started",
+      "3 started",
+      "1 aborted",
+      "4 started",
+      "1 onInterrupted",
+      "2 aborted",
+      "2 onInterrupted",
+    ]);
+
+    expect(await Promise.all([prom1, prom2, prom3, prom4])).toEqual([1, 2, 3, 4]);
+    expect(events.slice(8)).toEqual([
+      "3 onComplete",
+      "4 onComplete",
+      "1 started",
+      "2 started",
+      "1 onComplete",
+      "2 onComplete",
+    ]);
+  });
+
+  it("ignores a priority change to the completing task while it submits its successor", async () => {
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const { signal } = new TaskCanceller(undefined);
+    const events: string[] = [];
+    const first = () => Promise.resolve(1);
+    const callbacks = { onComplete: noop, onInterrupted: noop };
+    const result = prioritizer.create(
+      first,
+      1,
+      noInterruptionBlock,
+      {
+        onInterrupted: noop,
+        onComplete() {
+          prioritizer.updatePriority(first, 4);
+          // eslint-disable-next-line no-void -- Keep this task running while the test checks scheduling.
+          void prioritizer.create(
+            createEventTask(2, events),
+            2,
+            noInterruptionBlock,
+            callbacks,
+            signal,
+          );
+          events.push("leaving onComplete");
+        },
+      },
+      signal,
+    );
+    const waiting = prioritizer.create(
+      createEventTask(3, events),
+      3,
+      noInterruptionBlock,
+      callbacks,
+      signal,
+    );
+
+    await Promise.all([result, waiting]);
+    expect(events).toEqual(["leaving onComplete", "2 started", "3 started"]);
+  });
+
+  it("should not interrupt a task which ended when a high-priority task is created from its `onComplete`", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    let prom3: Promise<number> | undefined;
+
+    const prom1 = prioritizer.create(
+      createEventTask(1, events),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events, {
+        onComplete() {
+          prom3 = prioritizer.create(
+            createEventTask(3, events),
+            1,
+            noInterruptionBlock,
+            createEventCallbacks(3, events),
+            canceller.signal,
+          );
+        },
+      }),
+      canceller.signal,
+    );
+    const prom2 = prioritizer.create(
+      createEventTask(2, events),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+
+    expect(await prom1).toEqual(1);
+    expect(events).toEqual([
+      "1 started",
+      "2 started",
+      "1 onComplete",
+      "3 started",
+      "2 aborted",
+      "2 onInterrupted",
+    ]);
+
+    expect(await Promise.all([prom2, prom3])).toEqual([2, 3]);
+    expect(events.slice(6)).toEqual(["3 onComplete", "2 started", "2 onComplete"]);
+  });
+
+  it("should interrupt a task creating a high-priority task from its synchronous start", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    let prom2: Promise<number> | undefined;
+
+    const prom1 = prioritizer.create(
+      createEventTask(1, events, {
+        onStart(run) {
+          if (run === 1) {
+            prom2 = prioritizer.create(
+              createEventTask(2, events),
+              1,
+              noInterruptionBlock,
+              createEventCallbacks(2, events),
+              canceller.signal,
+            );
+          }
+        },
+      }),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual(["1 started", "2 started", "1 aborted", "1 onInterrupted"]);
+
+    expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
+    expect(events.slice(4)).toEqual(["2 onComplete", "1 started", "1 onComplete"]);
+  });
+
+  it("should keep waiting a low-priority task created from `onInterrupted`", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    let prom3: Promise<number> | undefined;
+    let hasCreated = false;
+
+    const prom1 = prioritizer.create(
+      createEventTask(1, events),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events, {
+        onInterrupted() {
+          if (!hasCreated) {
+            hasCreated = true;
+            prom3 = prioritizer.create(
+              createEventTask(3, events),
+              30,
+              noInterruptionBlock,
+              createEventCallbacks(3, events),
+              canceller.signal,
+            );
+          }
+        },
+      }),
+      canceller.signal,
+    );
+    const prom2 = prioritizer.create(
+      createEventTask(2, events),
+      1,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual(["1 started", "2 started", "1 aborted", "1 onInterrupted"]);
+
+    expect(await Promise.all([prom1, prom2, prom3])).toEqual([1, 2, 3]);
+    expect(events.slice(4)).toEqual([
+      "2 onComplete",
+      "1 started",
+      "1 onComplete",
+      "3 started",
+      "3 onComplete",
+    ]);
+  });
+
+  it("should restart right away a task raising its own priority from `onInterrupted`", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    let hasUpdated = false;
+    const task1 = createEventTask(1, events);
+
+    const prom1 = prioritizer.create(
+      task1,
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events, {
+        onInterrupted() {
+          if (!hasUpdated) {
+            hasUpdated = true;
+            prioritizer.updatePriority(task1, 1);
+          }
+        },
+      }),
+      canceller.signal,
+    );
+    const prom2 = prioritizer.create(
+      createEventTask(2, events),
+      2,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual([
+      "1 started",
+      "2 started",
+      "1 aborted",
+      "1 onInterrupted",
+      "1 started",
+    ]);
+
+    expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
+    expect(events.slice(5)).toEqual(["2 onComplete", "1 onComplete"]);
+  });
+
+  it("should keep waiting a task updating its own priority to another low priority from `onInterrupted`", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    const task1 = createEventTask(1, events);
+
+    const prom1 = prioritizer.create(
+      task1,
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events, {
+        onInterrupted() {
+          prioritizer.updatePriority(task1, 30);
+        },
+      }),
+      canceller.signal,
+    );
+    const prom2 = prioritizer.create(
+      createEventTask(2, events),
+      1,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual(["1 started", "2 started", "1 aborted", "1 onInterrupted"]);
+
+    expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
+    expect(events.slice(4)).toEqual(["2 onComplete", "1 started", "1 onComplete"]);
+  });
+
+  it("should not interrupt a task whose priority is raised from another task's `onInterrupted`", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    const task2 = createEventTask(2, events);
+
+    const prom1 = prioritizer.create(
+      createEventTask(1, events),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events, {
+        onInterrupted() {
+          prioritizer.updatePriority(task2, 1);
+        },
+      }),
+      canceller.signal,
+    );
+    const prom2 = prioritizer.create(
+      task2,
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    const prom3 = prioritizer.create(
+      createEventTask(3, events),
+      1,
+      noInterruptionBlock,
+      createEventCallbacks(3, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual([
+      "1 started",
+      "2 started",
+      "3 started",
+      "1 aborted",
+      "1 onInterrupted",
+    ]);
+
+    expect(await Promise.all([prom1, prom2, prom3])).toEqual([1, 2, 3]);
+    expect(events.slice(5)).toEqual([
+      "2 onComplete",
+      "3 onComplete",
+      "1 started",
+      "1 onComplete",
+    ]);
+  });
+
+  it("should interrupt again a task restarted from its abort listener", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    const task1: ITaskFn<number> = createEventTask(1, events, {
+      onAbort(run) {
+        if (run === 1) {
+          prioritizer.updatePriority(task1, 1);
+        }
+      },
+    });
+
+    const prom1 = prioritizer.create(
+      task1,
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events),
+      canceller.signal,
+    );
+    const prom2 = prioritizer.create(
+      createEventTask(2, events),
+      2,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual([
+      "1 started",
+      "2 started",
+      "1 aborted",
+      "1 started",
+      "1 onInterrupted",
+    ]);
+
+    // The second run must be interrupted too
+    prioritizer.updatePriority(task1, 25);
+    await Promise.resolve();
+    expect(events.slice(5)).toEqual(["1 aborted", "1 onInterrupted"]);
+
+    expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
+    expect(events.slice(7)).toEqual(["2 onComplete", "1 started", "1 onComplete"]);
+  });
+
+  it("keeps the original run when its priority is raised during synchronous start", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    let prom2: Promise<number> | undefined;
+    const task1: ITaskFn<number> = createEventTask(1, events, {
+      onStart(run) {
+        if (run === 1) {
+          prom2 = prioritizer.create(
+            createEventTask(2, events),
+            1,
+            noInterruptionBlock,
+            createEventCallbacks(2, events),
+            canceller.signal,
+          );
+          prioritizer.updatePriority(task1, 1);
+        }
+      },
+    });
+
+    const prom1 = prioritizer.create(
+      task1,
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events),
+      canceller.signal,
+    );
+    expect(events).toEqual(["1 started", "2 started"]);
+    await Promise.resolve();
+    expect(events).toEqual(["1 started", "2 started"]);
+    expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
+    expect(events.slice(2)).toEqual(["2 onComplete", "1 onComplete"]);
+  });
+
+  it("should call `onInterrupted` once per interruption when interrupted again from it", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    let hasUpdated = false;
+    const task1 = createEventTask(1, events);
+
+    const prom1 = prioritizer.create(
+      task1,
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events, {
+        onInterrupted() {
+          if (!hasUpdated) {
+            hasUpdated = true;
+            prioritizer.updatePriority(task1, 1); // restarts it
+            prioritizer.updatePriority(task1, 25); // interrupts it again
+          }
+        },
+      }),
+      canceller.signal,
+    );
+    const prom2 = prioritizer.create(
+      createEventTask(2, events),
+      2,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual([
+      "1 started",
+      "2 started",
+      "1 aborted",
+      "1 onInterrupted",
+      "1 started",
+      "1 aborted",
+      "1 onInterrupted",
+    ]);
+
+    expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
+    expect(events.slice(7)).toEqual(["2 onComplete", "1 started", "1 onComplete"]);
+  });
+
+  it("should not restart a task cancelled from its `onInterrupted`", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    const canceller1 = new TaskCanceller(undefined);
+
+    const prom1 = prioritizer
+      .create(
+        createEventTask(1, events),
+        25,
+        noInterruptionBlock,
+        createEventCallbacks(1, events, {
+          onInterrupted() {
+            canceller1.cancel(undefined);
+          },
+        }),
+        canceller1.signal,
+      )
+      .catch((err: unknown) => err);
+    const prom2 = prioritizer.create(
+      createEventTask(2, events),
+      1,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual(["1 started", "2 started", "1 aborted", "1 onInterrupted"]);
+
+    expect(await prom1).toBeInstanceOf(CancellationError);
+    expect(await prom2).toEqual(2);
+    expect(events.slice(4)).toEqual(["2 onComplete"]);
+  });
+
+  it("should neither call `onInterrupted` nor restart a task cancelled from its abort listener", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    const canceller1 = new TaskCanceller(undefined);
+
+    const prom1 = prioritizer
+      .create(
+        createEventTask(1, events, {
+          onAbort() {
+            canceller1.cancel(undefined);
+          },
+        }),
+        25,
+        noInterruptionBlock,
+        createEventCallbacks(1, events),
+        canceller1.signal,
+      )
+      .catch((err: unknown) => err);
+    const prom2 = prioritizer.create(
+      createEventTask(2, events),
+      1,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual(["1 started", "2 started", "1 aborted"]);
+
+    expect(await prom1).toBeInstanceOf(CancellationError);
+    expect(await prom2).toEqual(2);
+    expect(events.slice(3)).toEqual(["2 onComplete"]);
+  });
+
+  it("should restart an interrupted task when the high-priority task is cancelled from its `onInterrupted`", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+    const canceller2 = new TaskCanceller(undefined);
+
+    const prom1 = prioritizer.create(
+      createEventTask(1, events),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events, {
+        onInterrupted() {
+          canceller2.cancel(undefined);
+        },
+      }),
+      canceller.signal,
+    );
+    const prom2 = prioritizer
+      .create(
+        createEventTask(2, events),
+        1,
+        noInterruptionBlock,
+        createEventCallbacks(2, events),
+        canceller2.signal,
+      )
+      .catch((err: unknown) => err);
+    await Promise.resolve();
+    expect(events).toEqual([
+      "1 started",
+      "2 started",
+      "1 aborted",
+      "1 onInterrupted",
+      "1 started",
+      "2 aborted",
+    ]);
+
+    expect(await prom2).toBeInstanceOf(CancellationError);
+    expect(await prom1).toEqual(1);
+    expect(events.slice(6)).toEqual(["1 onComplete"]);
+  });
+
+  it("should leave a restarted task running when `onInterrupted` cancels the promoted task", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const lowCanceller = new TaskCanceller(undefined);
+    const promotedCanceller = new TaskCanceller(undefined);
+    const promotedTask = createEventTask(2, events);
+
+    const low = prioritizer.create(
+      createEventTask(1, events),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events, {
+        onInterrupted() {
+          promotedCanceller.cancel(undefined);
+        },
+      }),
+      lowCanceller.signal,
+    );
+    const promoted = prioritizer
+      .create(
+        promotedTask,
+        30,
+        noInterruptionBlock,
+        createEventCallbacks(2, events),
+        promotedCanceller.signal,
+      )
+      .catch((err: unknown) => err);
+    expect(events).toEqual(["1 started"]);
+
+    prioritizer.updatePriority(promotedTask, 1);
+    await Promise.resolve();
+    expect(events).toEqual([
+      "1 started",
+      "2 started",
+      "1 aborted",
+      "1 onInterrupted",
+      "2 aborted",
+      "1 started",
+    ]);
+
+    expect(await promoted).toBeInstanceOf(CancellationError);
+    expect(await low).toEqual(1);
+    expect(events.slice(6)).toEqual(["1 onComplete"]);
+  });
+
+  it("should still restart an interrupted task whose `onInterrupted` throws", async () => {
+    const events: string[] = [];
+    const prioritizer = new TaskPrioritizer<number>({
+      prioritySteps: { high: 5, low: 20 },
+    });
+    const canceller = new TaskCanceller(undefined);
+
+    const prom1 = prioritizer.create(
+      createEventTask(1, events),
+      25,
+      noInterruptionBlock,
+      createEventCallbacks(1, events, {
+        onInterrupted() {
+          throw new Error("onInterrupted error");
+        },
+      }),
+      canceller.signal,
+    );
+    const prom2 = prioritizer.create(
+      createEventTask(2, events),
+      1,
+      noInterruptionBlock,
+      createEventCallbacks(2, events),
+      canceller.signal,
+    );
+    await Promise.resolve();
+    expect(events).toEqual(["1 started", "2 started", "1 aborted", "1 onInterrupted"]);
+
+    expect(await Promise.all([prom1, prom2])).toEqual([1, 2]);
+    expect(events.slice(4)).toEqual(["2 onComplete", "1 started", "1 onComplete"]);
   });
 
   it("should reject a task throwing synchronously when started right away, without blocking others", async () => {
