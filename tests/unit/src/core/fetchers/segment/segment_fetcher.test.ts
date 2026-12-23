@@ -227,18 +227,24 @@ describe("createSegmentFetcher", () => {
       const pipeline = makePipeline(parsed);
       args.pipeline = pipeline;
       const fetchSegment = createSegmentFetcher(args);
-      const onChunk = vi.fn<ISegmentFetcherCallbacks<ArrayBuffer>["onChunk"]>();
-      const onAllChunksReceived = vi.fn();
+      const callOrder: string[] = [];
+      const onChunk = vi.fn<ISegmentFetcherCallbacks<ArrayBuffer>["onChunk"]>(() => {
+        callOrder.push("chunk");
+      });
       const signal = new TaskCanceller("test run").signal;
 
       await fetchSegment(
         makeContent(),
-        { onChunk, onAllChunksReceived, onRetry: vi.fn() },
+        {
+          onChunk,
+          onAllChunksReceived: () => callOrder.push("allChunks"),
+          onRetry: vi.fn(),
+        },
         signal,
       );
 
       expect(mockScheduleRequestWithCdns).not.toHaveBeenCalled();
-      expect(onChunk).toHaveBeenCalledTimes(1);
+      expect(callOrder).toEqual(["chunk", "allChunks"]);
       // The parser function should invoke parseSegment
       const parseFn = onChunk.mock.calls[0][0];
       parseFn(undefined);
