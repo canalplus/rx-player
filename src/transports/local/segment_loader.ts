@@ -15,6 +15,7 @@
  */
 
 import { CustomLoaderError } from "../../errors/index.ts";
+import log from "../../log.ts";
 import type { ICdnMetadata } from "../../parsers/manifest/index.ts";
 import type {
   ILocalManifestInitSegmentLoader,
@@ -87,7 +88,15 @@ function loadInitSegment(
       }
       hasFinished = true;
       if (typeof abort === "function") {
-        abort();
+        try {
+          abort();
+        } catch (abortErr) {
+          log.warn(
+            "local-manifest",
+            "Error in custom local segment loader abort",
+            abortErr instanceof Error ? abortErr : "Unknown Error",
+          );
+        }
       }
     };
   });
@@ -165,7 +174,15 @@ function loadSegment(
       }
       hasFinished = true;
       if (typeof abort === "function") {
-        abort();
+        try {
+          abort();
+        } catch (abortErr) {
+          log.warn(
+            "local-manifest",
+            "Error in custom local segment loader abort",
+            abortErr instanceof Error ? abortErr : "Unknown Error",
+          );
+        }
       }
     };
   });

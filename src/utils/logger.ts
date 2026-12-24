@@ -65,6 +65,8 @@ export type ILogNamespace =
   | "smooth"
   /** Linked to the MetaPlaylist protocol implementation and manifest parsing. */
   | "metaplaylist"
+  /** Linked to the "local" transport implementation (local manifests). */
+  | "local-manifest"
   /** Linked to the exploitation of the `HTMLMediaElement` linked to the RxPlayer. */
   | "media"
   /** Linked to the code directly interacting with MSE API, e.g. to append media data. */

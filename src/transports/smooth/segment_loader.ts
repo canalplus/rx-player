@@ -15,6 +15,7 @@
  */
 
 import { CustomLoaderError } from "../../errors/index.ts";
+import log from "../../log.ts";
 import type { ISegmentLoader as ICustomSegmentLoader } from "../../public_types.ts";
 import assert from "../../utils/assert.ts";
 import { concat } from "../../utils/byte_parsing.ts";
@@ -409,7 +410,15 @@ const generateSegmentLoader =
           }
           hasFinished = true;
           if (typeof abort === "function") {
-            abort();
+            try {
+              abort();
+            } catch (abortErr) {
+              log.warn(
+                "smooth",
+                "Error in custom segment loader abort",
+                abortErr instanceof Error ? abortErr : "Unknown Error",
+              );
+            }
           }
           rej(err);
         }
