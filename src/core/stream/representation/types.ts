@@ -119,11 +119,6 @@ export interface IStreamStatusPayload {
    * segment.
    */
   isEmptyStream: boolean;
-  /**
-   * Segments that will be scheduled for download to fill the buffer until
-   * the buffer goal (first element of that list might already be loading).
-   */
-  neededSegments: IQueuedSegment[];
   /** Position in the content in seconds from which this status was done.  */
   position: number;
 }

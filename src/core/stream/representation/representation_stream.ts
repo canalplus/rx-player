@@ -249,31 +249,22 @@ export default function RepresentationStream<TSegmentDataType>(
 
     const terminateVal = terminate.getValue();
     if (terminateVal === null) {
-      let nextQueue = neededSegments;
-      if (!representation.index.isInitialized()) {
-        const init = initSegmentState.segment;
-        if (init === null) {
-          log.warn("Stream", "Uninitialized index without an initialization segment", {
-            bufferType,
-            representationBitrate: content.representation.bitrate,
-          });
-        } else if (initSegmentState.requestEnded) {
-          log.warn(
-            "Stream",
-            "Uninitialized index with an already loaded initialization segment",
-            {
-              bufferType,
-              representationBitrate: content.representation.bitrate,
-            },
-          );
-        } else if (neededSegments.length === 0) {
-          nextQueue = [
-            {
-              segment: init,
-              priority: getSegmentPriority(period.start, initialWantedTime),
-            },
-          ];
-        }
+      const needsIndex = !representation.index.isInitialized();
+      const nextQueue = neededSegments;
+      if (
+        initSegmentState.segment !== null &&
+        !initSegmentState.requestEnded &&
+        (needsIndex || neededSegments.length > 0)
+      ) {
+        const priority =
+          neededSegments[0]?.priority ??
+          getSegmentPriority(period.start, initialWantedTime);
+        nextQueue.unshift({ segment: initSegmentState.segment, priority });
+      } else if (needsIndex) {
+        log.warn("Stream", "Uninitialized index with no init segment to load", {
+          bufferType,
+          representationBitrate: representation.bitrate,
+        });
       }
       segmentsToLoadRef.setValue(nextQueue);
       if (canceller.signal.isCancelled()) {
@@ -292,22 +283,30 @@ export default function RepresentationStream<TSegmentDataType>(
       callbacks.terminating();
       return;
     } else {
-      // Non-urgent termination wanted:
-      // End the download of the current media segment if pending and
-      // terminate once either that request is finished or another segment
-      // is wanted instead, whichever comes first.
+      // Finish the pending init segment request and keep the current
+      // media segment request only if it is still the first one needed.
       const mostNeededSegment = neededSegments[0];
+      const pendingInitSegment = segmentQueue.getRequestedInitSegment();
       const currentSegmentRequest = segmentQueue.getRequestedMediaSegment();
-      const nextQueue =
+      const nextQueue = [];
+      if (pendingInitSegment !== null) {
+        const priority =
+          mostNeededSegment === undefined
+            ? getSegmentPriority(period.start, initialWantedTime)
+            : mostNeededSegment.priority;
+        nextQueue.push({ segment: pendingInitSegment, priority });
+      }
+      if (
         mostNeededSegment !== undefined &&
         currentSegmentRequest?.id === mostNeededSegment.segment.id
-          ? [mostNeededSegment]
-          : [];
+      ) {
+        nextQueue.push(mostNeededSegment);
+      }
       segmentsToLoadRef.setValue(nextQueue);
       if (canceller.signal.isCancelled()) {
         return; // previous call has stopped loading operations by side-effect
       }
-      if (nextQueue.length === 0 && segmentQueue.getRequestedInitSegment() === null) {
+      if (nextQueue.length === 0) {
         log.debug("Stream", "No request left, terminate", {
           bufferType,
           representationBitrate: content.representation.bitrate,
@@ -325,7 +324,6 @@ export default function RepresentationStream<TSegmentDataType>(
       imminentDiscontinuity: status.imminentDiscontinuity,
       isEmptyStream: false,
       hasFinishedLoading: status.hasFinishedLoading,
-      neededSegments: status.neededSegments,
     });
     if (canceller.signal.isCancelled()) {
       return; // previous callback has stopped loading operations by side-effect

@@ -608,7 +608,6 @@ function makeFinishedLoadingStatus(period: IPeriod): IStreamStatusPayload {
     imminentDiscontinuity: null,
     hasFinishedLoading: true,
     isEmptyStream: false,
-    neededSegments: [],
     position: period.start,
   };
 }
@@ -620,7 +619,6 @@ function makeActiveStatus(period: IPeriod): IStreamStatusPayload {
     imminentDiscontinuity: null,
     hasFinishedLoading: false,
     isEmptyStream: false,
-    neededSegments: [],
     position: period.start,
   };
 }

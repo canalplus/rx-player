@@ -125,6 +125,8 @@ export type IPrioritizedSegmentFetcherCallbacks<TSegmentDataType> =
        * Once reached, the task is guaranteed to not restart and the next
        * triggered callback will either be `onComplete` (on task success) or
        * `onError` (if either a cancellation or a fatal failure arised).
+       *
+       * Conversely, `onComplete` is always preceded by this callback.
        */
       onAllChunksReceived: () => void;
 
