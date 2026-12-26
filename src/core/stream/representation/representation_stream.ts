@@ -190,7 +190,6 @@ export default function RepresentationStream<TSegmentDataType>(
   /** Emit the last scheduled downloading queue for segments. */
   const segmentsToLoadRef = segmentQueue.resetForContent(
     content,
-    initSegmentState.segment,
     "new RepresentationStream linked to SegmentQueue",
   );
 

@@ -216,7 +216,7 @@ describe("RepresentationStream", () => {
       makeBufferStatus([{ segment: mediaSegment, priority: 2 }]),
     );
     const { requests, initSegment, bufferGoal } = startStream(true);
-    const [mediaRequest, initRequest] = requests;
+    const [initRequest, mediaRequest] = requests;
     expect(initRequest.segment).toBe(initSegment);
     expect(mediaRequest.segment).toBe(mediaSegment);
 
@@ -227,7 +227,7 @@ describe("RepresentationStream", () => {
     expect(mediaRequest.signal.isCancelled()).toBe(true);
   });
 
-  it("terminates when the init request needs a retry during a non-urgent switch", () => {
+  it("terminates when the init segment request needs a retry during a non-urgent switch", () => {
     mockGetBufferStatus.mockImplementation(() => makeBufferStatus([]));
     const { requests, terminate, terminating, warning } = startStream(false);
     const request = requests[0];
@@ -249,7 +249,7 @@ describe("RepresentationStream", () => {
     const media = { segment: createSegment({ id: "media" }), priority: 2 };
     mockGetBufferStatus.mockImplementation(() => makeBufferStatus([media]));
     const { requests, terminate, terminating, warning } = startStream(true);
-    const request = requests[0];
+    const request = requests[1];
     expect(request.segment).toBe(media.segment);
     const error = new OtherError("PIPELINE_LOAD_ERROR", "network error");
 
@@ -269,7 +269,7 @@ describe("RepresentationStream", () => {
     mockGetBufferStatus.mockImplementation(() => makeBufferStatus([media]));
     const { requests, terminate, terminating, manifestMightBeOufOfSync } =
       startStream(true);
-    const request = requests[0];
+    const request = requests[1];
     expect(request.segment).toBe(media.segment);
     const events: string[] = [];
     manifestMightBeOufOfSync.mockImplementation(() => {
@@ -343,7 +343,7 @@ describe("RepresentationStream", () => {
     // The init segment is requested with the priority of the first media segment
     expect(segmentQueue.getRequestedInitSegment()).toBe(initSegment);
     expect(segmentQueue.getRequestedMediaSegment()).toBe(mediaSegment);
-    const request = requests[1];
+    const request = requests[0];
     expect(request.segment).toBe(initSegment);
     expect(request.priority).toBe(2);
 
@@ -382,7 +382,7 @@ describe("RepresentationStream", () => {
       terminating,
     } = startStream(true);
 
-    const [mediaRequest, initRequest] = requests;
+    const [initRequest, mediaRequest] = requests;
     expect(mediaRequest.segment).toBe(mediaSegment);
     expect(initRequest.segment).toBe(initSegment);
 

@@ -96,16 +96,16 @@ function captureRequestCallbacks(callIndex = 0) {
   return callbacks;
 }
 
+function completeInit(callIndex: number, timescale = 48000) {
+  const callbacks = captureRequestCallbacks(callIndex);
+  callbacks.onChunk(() => makeInitChunk(timescale));
+  callbacks.onAllChunksReceived();
+  callbacks.onComplete();
+}
+
 function getRequestSignal(callIndex: number) {
   const [, , , signal] = mockCreateRequest.mock.calls[callIndex];
   return signal;
-}
-
-function completeInit(callIndex: number) {
-  const callbacks = captureRequestCallbacks(callIndex);
-  callbacks.onChunk(() => makeInitChunk(48000));
-  callbacks.onAllChunksReceived();
-  callbacks.onComplete();
 }
 
 describe("SegmentQueue", () => {
@@ -126,14 +126,14 @@ describe("SegmentQueue", () => {
     const content = makeContent();
     const queue = new SegmentQueue(fetcher, interruptedRef);
     const initSeg = makeInitSegment("I");
-    let downloadQueue = queue.resetForContent(content, initSeg, undefined);
+    let downloadQueue = queue.resetForContent(content, undefined);
 
     let requestedDuringStart;
     mockCreateRequest.mockImplementationOnce((_ctx, _priority, callbacks) => {
       requestedDuringStart = queue.getRequestedInitSegment();
       downloadQueue.setValue([{ segment: initSeg, priority: 2 }]);
       queue.stop("replace init request");
-      downloadQueue = queue.resetForContent(makeContent(), initSeg, undefined);
+      downloadQueue = queue.resetForContent(makeContent(), undefined);
       downloadQueue.setValue([{ segment: initSeg, priority: 3 }]);
       // The cancelled request must not clear its replacement.
       callbacks.onComplete();
@@ -157,7 +157,7 @@ describe("SegmentQueue", () => {
     const content = makeContent();
     const queue = new SegmentQueue(fetcher, interruptedRef);
     const mediaSeg = makeMediaSegment("M");
-    const downloadQueue = queue.resetForContent(content, null, undefined);
+    const downloadQueue = queue.resetForContent(content, undefined);
 
     let requestedDuringStart;
     mockCreateRequest.mockImplementationOnce((_ctx, _priority, callbacks) => {
@@ -200,7 +200,7 @@ describe("SegmentQueue", () => {
     it("cancels ongoing content after resetForContent", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const content = makeContent();
-      const downloadQueue = queue.resetForContent(content, null, undefined);
+      const downloadQueue = queue.resetForContent(content, undefined);
 
       // Finishing the SharedReference signals the canceller propagated.
       // We check by verifying that further updates on the returned ref do
@@ -220,13 +220,13 @@ describe("SegmentQueue", () => {
 
     it("keeps content installed by a cancellation callback during stop", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const firstSegment = makeMediaSegment("A");
       const nextSegment = makeMediaSegment("B");
       downloadQueue.setValue([{ segment: firstSegment, priority: 1 }]);
       const firstSignal = getRequestSignal(0);
       firstSignal.register(() => {
-        const nextQueue = queue.resetForContent(makeContent(), null, undefined);
+        const nextQueue = queue.resetForContent(makeContent(), undefined);
         nextQueue.setValue([{ segment: nextSegment, priority: 1 }]);
       });
 
@@ -247,10 +247,12 @@ describe("SegmentQueue", () => {
     it("does not emit events from an init request restarted while stopping", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const downloadQueue = queue.resetForContent(makeContent(), init, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       // Init is requested before media, so media is cancelled first
-      downloadQueue.setValue([{ segment: init, priority: 1 }]);
-      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      downloadQueue.setValue([
+        { segment: init, priority: 1 },
+        { segment: makeMediaSegment("A"), priority: 1 },
+      ]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       const initCallbacks = captureRequestCallbacks(0);
       const initSignal = getRequestSignal(0);
@@ -279,10 +281,12 @@ describe("SegmentQueue", () => {
     it("does not report an error from an init request failing while stopping", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const downloadQueue = queue.resetForContent(makeContent(), init, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       // Init is requested before media, so media is cancelled first
-      downloadQueue.setValue([{ segment: init, priority: 1 }]);
-      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      downloadQueue.setValue([
+        { segment: init, priority: 1 },
+        { segment: makeMediaSegment("A"), priority: 1 },
+      ]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       const initCallbacks = captureRequestCallbacks(0);
       const onError = vi.fn();
@@ -299,18 +303,14 @@ describe("SegmentQueue", () => {
 
     it("does not emit events from a media request restarted while stopping", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
-      // Media is requested before init, so init is cancelled first
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      // A fully loaded media request can still be finishing when init starts.
       downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      captureRequestCallbacks(0).onAllChunksReceived();
+      downloadQueue.setValue([{ segment: makeInitSegment("init"), priority: 1 }]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       const mediaCallbacks = captureRequestCallbacks(0);
       const mediaSignal = getRequestSignal(0);
-      // With init metadata known, media chunks are parsed right away
-      captureRequestCallbacks(1).onChunk(() => makeInitChunk(1000));
       const onEvent = vi.fn();
       queue.addEventListener("requestRetry", onEvent);
       queue.addEventListener("parsedMediaSegment", onEvent);
@@ -336,13 +336,11 @@ describe("SegmentQueue", () => {
 
     it("does not report an error from a media request failing while stopping", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
-      // Media is requested before init, so init is cancelled first
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      // A fully loaded media request can still be finishing when init starts.
       downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      captureRequestCallbacks(0).onAllChunksReceived();
+      downloadQueue.setValue([{ segment: makeInitSegment("init"), priority: 1 }]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       const mediaCallbacks = captureRequestCallbacks(0);
       const onError = vi.fn();
@@ -362,10 +360,10 @@ describe("SegmentQueue", () => {
     it("cancels the previous content when called a second time", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const content1 = makeContent("video");
-      const downloadQueue1 = queue.resetForContent(content1, null, undefined);
+      const downloadQueue1 = queue.resetForContent(content1, undefined);
 
       const content2 = makeContent("audio");
-      queue.resetForContent(content2, null, undefined);
+      queue.resetForContent(content2, undefined);
 
       // NOTE: Doing this in dev build might trigger console.error calls, we
       // mute it in case
@@ -378,18 +376,18 @@ describe("SegmentQueue", () => {
 
     it("keeps content installed by a cancellation callback during reset", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const firstSegment = makeMediaSegment("A");
       const nextSegment = makeMediaSegment("B");
       downloadQueue.setValue([{ segment: firstSegment, priority: 1 }]);
       const firstSignal = getRequestSignal(0);
       firstSignal.register(() => {
-        const nextQueue = queue.resetForContent(makeContent(), null, undefined);
+        const nextQueue = queue.resetForContent(makeContent(), undefined);
         nextQueue.setValue([{ segment: nextSegment, priority: 1 }]);
       });
 
       // The nested call is the latest one: this one is superseded.
-      const supersededQueue = queue.resetForContent(makeContent(), null, undefined);
+      const supersededQueue = queue.resetForContent(makeContent(), undefined);
 
       expect(firstSignal.isCancelled()).toBe(true);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
@@ -416,8 +414,11 @@ describe("SegmentQueue", () => {
     it("does not expose the previous content's requests while resetting", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const downloadQueue = queue.resetForContent(makeContent(), init, undefined);
-      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      downloadQueue.setValue([
+        { segment: init, priority: 1 },
+        { segment: makeMediaSegment("A"), priority: 1 },
+      ]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
 
       const requestedDuringCancel: unknown[] = [];
@@ -430,7 +431,7 @@ describe("SegmentQueue", () => {
         });
       }
 
-      queue.resetForContent(makeContent(), init, undefined);
+      queue.resetForContent(makeContent(), undefined);
 
       expect(getRequestSignal(0).isCancelled()).toBe(true);
       expect(getRequestSignal(1).isCancelled()).toBe(true);
@@ -440,10 +441,12 @@ describe("SegmentQueue", () => {
     it("does not emit events from an init request restarted while resetting", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const downloadQueue = queue.resetForContent(makeContent(), init, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       // Init is requested before media, so media is cancelled first
-      downloadQueue.setValue([{ segment: init, priority: 1 }]);
-      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      downloadQueue.setValue([
+        { segment: init, priority: 1 },
+        { segment: makeMediaSegment("A"), priority: 1 },
+      ]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       const initCallbacks = captureRequestCallbacks(0);
       const initSignal = getRequestSignal(0);
@@ -463,7 +466,7 @@ describe("SegmentQueue", () => {
         initCallbacks.onComplete();
       });
 
-      queue.resetForContent(makeContent(), null, undefined);
+      queue.resetForContent(makeContent(), undefined);
 
       expect(initCancelledFirst).toBe(false);
       expect(onEvent).not.toHaveBeenCalled();
@@ -472,10 +475,12 @@ describe("SegmentQueue", () => {
     it("does not report an error from an init request failing while resetting", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const downloadQueue = queue.resetForContent(makeContent(), init, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       // Init is requested before media, so media is cancelled first
-      downloadQueue.setValue([{ segment: init, priority: 1 }]);
-      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      downloadQueue.setValue([
+        { segment: init, priority: 1 },
+        { segment: makeMediaSegment("A"), priority: 1 },
+      ]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       const initCallbacks = captureRequestCallbacks(0);
       const onError = vi.fn();
@@ -485,25 +490,21 @@ describe("SegmentQueue", () => {
         initCallbacks.onError(new Error("init request failed"));
       });
 
-      queue.resetForContent(makeContent(), null, undefined);
+      queue.resetForContent(makeContent(), undefined);
 
       expect(onError).not.toHaveBeenCalled();
     });
 
     it("does not emit events from a media request restarted while resetting", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
-      // Media is requested before init, so init is cancelled first
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      // A fully loaded media request can still be finishing when init starts.
       downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      captureRequestCallbacks(0).onAllChunksReceived();
+      downloadQueue.setValue([{ segment: makeInitSegment("init"), priority: 1 }]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       const mediaCallbacks = captureRequestCallbacks(0);
       const mediaSignal = getRequestSignal(0);
-      // With init metadata known, media chunks are parsed right away
-      captureRequestCallbacks(1).onChunk(() => makeInitChunk(1000));
       const onEvent = vi.fn();
       queue.addEventListener("requestRetry", onEvent);
       queue.addEventListener("parsedMediaSegment", onEvent);
@@ -520,7 +521,7 @@ describe("SegmentQueue", () => {
         mediaCallbacks.onComplete();
       });
 
-      queue.resetForContent(makeContent(), null, undefined);
+      queue.resetForContent(makeContent(), undefined);
 
       expect(mediaCancelledFirst).toBe(false);
       expect(onEvent).not.toHaveBeenCalled();
@@ -529,13 +530,11 @@ describe("SegmentQueue", () => {
 
     it("does not report an error from a media request failing while resetting", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
-      // Media is requested before init, so init is cancelled first
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      // A fully loaded media request can still be finishing when init starts.
       downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
+      captureRequestCallbacks(0).onAllChunksReceived();
+      downloadQueue.setValue([{ segment: makeInitSegment("init"), priority: 1 }]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       const mediaCallbacks = captureRequestCallbacks(0);
       const onError = vi.fn();
@@ -545,14 +544,14 @@ describe("SegmentQueue", () => {
         mediaCallbacks.onError(new Error("media request failed"));
       });
 
-      queue.resetForContent(makeContent(), null, undefined);
+      queue.resetForContent(makeContent(), undefined);
 
       expect(onError).not.toHaveBeenCalled();
     });
 
     it("returns a SharedReference with default empty value", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const ref = queue.resetForContent(makeContent(), null, undefined);
+      const ref = queue.resetForContent(makeContent(), undefined);
       expect(ref.getValue()).toEqual([]);
     });
   });
@@ -560,7 +559,7 @@ describe("SegmentQueue", () => {
   describe("getRequestedInitSegment / getRequestedMediaSegment", () => {
     it("returns null when no requests are in flight", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      queue.resetForContent(makeContent(), null, undefined);
+      queue.resetForContent(makeContent(), undefined);
       expect(queue.getRequestedInitSegment()).toBeNull();
       expect(queue.getRequestedMediaSegment()).toBeNull();
     });
@@ -569,7 +568,7 @@ describe("SegmentQueue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const content = makeContent();
       const initSeg = makeInitSegment("init-1");
-      const downloadQueue = queue.resetForContent(content, initSeg, undefined);
+      const downloadQueue = queue.resetForContent(content, undefined);
       downloadQueue.setValue([{ segment: initSeg, priority: 1 }]);
 
       expect(queue.getRequestedInitSegment()).toEqual(initSeg);
@@ -580,7 +579,7 @@ describe("SegmentQueue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const content = makeContent();
       // This content has no init prerequisite.
-      const downloadQueue = queue.resetForContent(content, null, undefined);
+      const downloadQueue = queue.resetForContent(content, undefined);
 
       const mediaSeg = makeMediaSegment("media-1");
       downloadQueue.setValue([{ segment: mediaSeg, priority: 2 }]);
@@ -590,7 +589,7 @@ describe("SegmentQueue", () => {
 
     it("returns null for a media request being cancelled by a head change", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
 
       // Runs before the SegmentQueue's own cancellation listener
@@ -607,7 +606,7 @@ describe("SegmentQueue", () => {
 
     it("returns null for a media request being cancelled by an emptied queue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
 
       let requestedDuringCancel: unknown = "not called";
@@ -622,7 +621,7 @@ describe("SegmentQueue", () => {
 
     it("returns a media request started during the previous one's cancellation", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const segA = makeMediaSegment("A");
       downloadQueue.setValue([{ segment: segA, priority: 1 }]);
 
@@ -641,11 +640,8 @@ describe("SegmentQueue", () => {
 
     it("returns a downloaded media segment until it's done waiting for init", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 1 };
       const segA = makeMediaSegment("A");
       const requested: Record<string, unknown> = {};
       queue.addEventListener("parsedMediaSegment", () => {
@@ -657,33 +653,30 @@ describe("SegmentQueue", () => {
       queue.addEventListener("segmentRequestEnded", () => {
         requested.ended = queue.getRequestedMediaSegment();
       });
-      downloadQueue.setValue([{ segment: segA, priority: 1 }]);
-      const media = captureRequestCallbacks(0);
+      downloadQueue.setValue([initEntry, { segment: segA, priority: 1 }]);
+      const media = captureRequestCallbacks(1);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
       media.onComplete();
 
       expect(queue.getRequestedMediaSegment()).toBe(segA);
 
-      completeInit(1);
+      completeInit(0);
       expect(requested).toEqual({ parsed: segA, fullyLoaded: segA, ended: null });
       expect(queue.getRequestedMediaSegment()).toBeNull();
     });
 
     it("keeps a media segment waiting for init when the same head is wanted again", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 1 };
       const segA = makeMediaSegment("A");
       const parsed = vi.fn();
       const ended = vi.fn();
       queue.addEventListener("parsedMediaSegment", parsed);
       queue.addEventListener("segmentRequestEnded", ended);
-      downloadQueue.setValue([{ segment: segA, priority: 1 }]);
-      const media = captureRequestCallbacks(0);
+      downloadQueue.setValue([initEntry, { segment: segA, priority: 1 }]);
+      const media = captureRequestCallbacks(1);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
       media.onComplete();
@@ -691,36 +684,36 @@ describe("SegmentQueue", () => {
       // What `RepresentationStream` does on a non-urgent termination
       const requested = queue.getRequestedMediaSegment();
       expect(requested).toBe(segA);
-      downloadQueue.setValue([{ segment: segA, priority: 1 }]);
+      downloadQueue.setValue([initEntry, { segment: segA, priority: 1 }]);
 
-      expect(getRequestSignal(0).isCancelled()).toBe(false);
+      expect(getRequestSignal(1).isCancelled()).toBe(false);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       expect(queue.getRequestedMediaSegment()).toBe(segA);
 
-      completeInit(1);
+      completeInit(0);
       expect(parsed).toHaveBeenCalledTimes(1);
       expect(ended).toHaveBeenCalledWith(segA);
     });
 
     it("returns null for a media segment waiting for init dropped by a head change", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
-      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
-      const media = captureRequestCallbacks(0);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 1 };
+      downloadQueue.setValue([
+        initEntry,
+        { segment: makeMediaSegment("A"), priority: 1 },
+      ]);
+      const media = captureRequestCallbacks(1);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
       media.onComplete();
 
       let requestedDuringCancel: unknown = "not called";
-      getRequestSignal(0).register(() => {
+      getRequestSignal(1).register(() => {
         requestedDuringCancel = queue.getRequestedMediaSegment();
       });
       const segB = makeMediaSegment("B");
-      downloadQueue.setValue([{ segment: segB, priority: 1 }]);
+      downloadQueue.setValue([initEntry, { segment: segB, priority: 1 }]);
 
       expect(requestedDuringCancel).toBeNull();
       expect(queue.getRequestedMediaSegment()).toBe(segB);
@@ -728,19 +721,19 @@ describe("SegmentQueue", () => {
 
     it("returns null for a media segment waiting for init dropped by an emptied queue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
-      downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
-      const media = captureRequestCallbacks(0);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 1 };
+      downloadQueue.setValue([
+        initEntry,
+        { segment: makeMediaSegment("A"), priority: 1 },
+      ]);
+      const media = captureRequestCallbacks(1);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
       media.onComplete();
 
       let requestedDuringCancel: unknown = "not called";
-      getRequestSignal(0).register(() => {
+      getRequestSignal(1).register(() => {
         requestedDuringCancel = queue.getRequestedMediaSegment();
       });
       downloadQueue.setValue([]);
@@ -753,14 +746,14 @@ describe("SegmentQueue", () => {
   describe("media segment downloading", () => {
     it("does not start a request when queue is empty", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      queue.resetForContent(makeContent(), null, undefined);
+      queue.resetForContent(makeContent(), undefined);
       // The default wanted list is empty.
       expect(mockCreateRequest).not.toHaveBeenCalled();
     });
 
     it("starts a request when a segment is added to the queue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       downloadQueue.setValue([{ segment: makeMediaSegment("s1"), priority: 1 }]);
 
@@ -769,7 +762,7 @@ describe("SegmentQueue", () => {
 
     it("updates priority when segment priority changes", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       const seg = makeMediaSegment("s1");
       downloadQueue.setValue([{ segment: seg, priority: 5 }]);
@@ -784,7 +777,7 @@ describe("SegmentQueue", () => {
 
     it("restarts the queue when the next needed segment changes", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       downloadQueue.setValue([{ segment: makeMediaSegment("s1"), priority: 1 }]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(1);
@@ -798,7 +791,7 @@ describe("SegmentQueue", () => {
 
     it("emits queueEnded after the last media request ended", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const events: string[] = [];
       queue.addEventListener("segmentRequestEnded", ({ id }) => events.push(id));
       queue.addEventListener("queueEnded", () => events.push("queueEnded"));
@@ -816,9 +809,9 @@ describe("SegmentQueue", () => {
       expect(events).toEqual(["A", "B", "queueEnded"]);
     });
 
-    it("ignores an init entry when the content has no init segment", () => {
+    it("ignores an init entry after the first queue position", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const queueEndedHandler = vi.fn();
       queue.addEventListener("queueEnded", queueEndedHandler);
 
@@ -838,7 +831,7 @@ describe("SegmentQueue", () => {
 
     it("does not emit queueEnded when the queue is emptied through its reference", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       const queueEndedHandler = vi.fn();
       queue.addEventListener("queueEnded", queueEndedHandler);
@@ -853,7 +846,7 @@ describe("SegmentQueue", () => {
 
     it("does not emit queueEnded when interruption ends on an empty queue", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      queue.resetForContent(makeContent(), null, undefined);
+      queue.resetForContent(makeContent(), undefined);
       const queueEndedHandler = vi.fn();
       queue.addEventListener("queueEnded", queueEndedHandler);
 
@@ -865,7 +858,7 @@ describe("SegmentQueue", () => {
 
     it("does not emit queueEnded when a cancellation callback clears the queue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const emptyQueueHandler = vi.fn();
       queue.addEventListener("queueEnded", emptyQueueHandler);
       downloadQueue.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
@@ -886,7 +879,7 @@ describe("SegmentQueue", () => {
         requested(segment);
       });
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const segA = makeMediaSegment("A");
       downloadQueue.setValue([{ segment: segA, priority: 1 }]);
 
@@ -904,7 +897,7 @@ describe("SegmentQueue", () => {
 
     it("emits requestRetry when onRetry callback is invoked", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       const retryHandler = vi.fn();
       queue.addEventListener("requestRetry", retryHandler);
@@ -921,7 +914,7 @@ describe("SegmentQueue", () => {
 
     it("emits fullyLoadedSegment after onAllChunksReceived (no init wait)", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       const fullyLoadedHandler = vi.fn();
       queue.addEventListener("fullyLoadedSegment", fullyLoadedHandler);
@@ -937,7 +930,7 @@ describe("SegmentQueue", () => {
 
     it("emits parsedMediaSegment when a chunk is received (no init segment)", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       const parsedHandler = vi.fn();
       queue.addEventListener("parsedMediaSegment", parsedHandler);
@@ -961,7 +954,7 @@ describe("SegmentQueue", () => {
 
     it("moves to the next segment after onComplete is called", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       const seg1 = makeMediaSegment("s1");
       const seg2 = makeMediaSegment("s2");
@@ -982,7 +975,7 @@ describe("SegmentQueue", () => {
 
     it("emits segmentRequestEnded for a media segment before the next request", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       const seg1 = makeMediaSegment("s1");
       const seg2 = makeMediaSegment("s2");
@@ -1016,7 +1009,7 @@ describe("SegmentQueue", () => {
 
     it("lets fully loaded media finish after a queue update", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const segA = makeMediaSegment("A");
       const segB = makeMediaSegment("B");
       const requestEndedHandler = vi.fn();
@@ -1044,31 +1037,30 @@ describe("SegmentQueue", () => {
 
     it("lets fully loaded media waiting for init finish after a queue update", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 1 };
       const segA = makeMediaSegment("A");
       const segB = makeMediaSegment("B");
       const requestEndedHandler = vi.fn();
       let requestedBeforeEnd: unknown;
       queue.addEventListener("segmentRequestEnded", requestEndedHandler);
       queue.addEventListener("fullyLoadedSegment", (segment) => {
-        if (segment === segA) {
-          downloadQueue.setValue([{ segment: segB, priority: 1 }]);
-          requestedBeforeEnd = queue.getRequestedMediaSegment();
+        if (segment.isInit) {
+          return;
         }
+        downloadQueue.setValue([{ segment: segB, priority: 1 }]);
+        requestedBeforeEnd = queue.getRequestedMediaSegment();
       });
 
-      downloadQueue.setValue([{ segment: segA, priority: 1 }]);
-      const callbacks = captureRequestCallbacks(0);
-      const signal = getRequestSignal(0);
+      downloadQueue.setValue([initEntry, { segment: segA, priority: 1 }]);
+      const callbacks = captureRequestCallbacks(1);
+      const signal = getRequestSignal(1);
       callbacks.onChunk(() => makeMediaChunk());
       callbacks.onAllChunksReceived();
       callbacks.onComplete();
 
-      completeInit(1);
+      // The init segment arrives, the media segment can now finish
+      completeInit(0);
 
       expect(signal.isCancelled()).toBe(false);
       expect(requestedBeforeEnd).toBe(segA);
@@ -1078,18 +1070,18 @@ describe("SegmentQueue", () => {
       expect(queue.getRequestedMediaSegment()).toBe(segB);
     });
 
-    it("releases deferred media when init ends, then starts the next media once", () => {
+    it("ends init before releasing deferred media, then starts the next media once", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const a = { segment: makeMediaSegment("A"), priority: 1 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
       const events: string[] = [];
       mockCreateRequest.mockImplementation(({ segment }) => {
         events.push(segment.id);
       });
-      wanted.setValue([a]);
-      const media = captureRequestCallbacks(0);
+      wanted.setValue([{ segment: init, priority: 1 }, a]);
+      const media = captureRequestCallbacks(1);
       media.onAllChunksReceived();
       media.onComplete();
 
@@ -1102,13 +1094,12 @@ describe("SegmentQueue", () => {
       queue.addEventListener("segmentRequestEnded", (segment) => {
         events.push(`${segment.id} ended`);
       });
-      completeInit(1);
+      completeInit(0);
 
-      // Order relative to the init's end is unspecified.
-      expect(events).toContain("init ended");
-      expect(events.filter((e) => e !== "init ended")).toEqual([
-        a.segment.id,
+      expect(events).toEqual([
         init.id,
+        a.segment.id,
+        "init ended",
         "A loaded",
         "A ended",
         b.segment.id,
@@ -1119,7 +1110,7 @@ describe("SegmentQueue", () => {
 
     it("doesn't request twice if a segmentRequestEnded listener restarts the queue", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       const seg1 = makeMediaSegment("s1");
       const seg2 = makeMediaSegment("s2");
@@ -1143,7 +1134,7 @@ describe("SegmentQueue", () => {
 
     it("keeps a fresh request for the same head when interrupted during handoff", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const wanted = queue.resetForContent(makeContent(), null, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const item = { segment: makeMediaSegment("A"), priority: 1 };
       queue.addEventListener("segmentRequestEnded", () => {
         expect(wanted.getValue()).toEqual([]);
@@ -1161,25 +1152,21 @@ describe("SegmentQueue", () => {
 
     it("discards waiting media when the queue is cleared, even while interrupted", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const wanted = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 1 };
       const empty = vi.fn();
       const parsed = vi.fn();
       queue.addEventListener("queueEnded", empty);
       queue.addEventListener("parsedMediaSegment", parsed);
-      wanted.setValue([{ segment: makeMediaSegment("media"), priority: 1 }]);
-      const media = captureRequestCallbacks(0);
+      wanted.setValue([initEntry, { segment: makeMediaSegment("media"), priority: 1 }]);
+      const media = captureRequestCallbacks(1);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
       media.onComplete();
       interruptedRef.setValue(true);
       wanted.setValue([]);
-      expect(getRequestSignal(0).isCancelled()).toBe(true);
       expect(getRequestSignal(1).isCancelled()).toBe(true);
-      completeInit(1);
+      completeInit(0);
       expect(parsed).not.toHaveBeenCalled();
       expect(empty).not.toHaveBeenCalled();
     });
@@ -1187,19 +1174,20 @@ describe("SegmentQueue", () => {
     it("keeps the init priority requested by a cancellation callback", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: init, priority: 0 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
 
-      wanted.setValue([{ segment: makeMediaSegment("A"), priority: 0 }]);
+      wanted.setValue([initEntry, { segment: makeMediaSegment("A"), priority: 0 }]);
 
-      const media = captureRequestCallbacks(0);
+      const media = captureRequestCallbacks(1);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
       media.onComplete();
 
-      const initSignal = getRequestSignal(1);
-      getRequestSignal(0).register(() => {
-        wanted.setValue([b]);
+      const initSignal = getRequestSignal(0);
+      getRequestSignal(1).register(() => {
+        wanted.setValue([{ ...initEntry, priority: 1 }, b]);
       });
       wanted.setValue([]);
 
@@ -1217,16 +1205,17 @@ describe("SegmentQueue", () => {
     it("does not restart init after a cancellation callback stops the queue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
-      wanted.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
-      const media = captureRequestCallbacks(0);
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: init, priority: 1 };
+      wanted.setValue([initEntry, { segment: makeMediaSegment("A"), priority: 1 }]);
+      const media = captureRequestCallbacks(1);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
       media.onComplete();
 
-      const initSignal = getRequestSignal(1);
-      getRequestSignal(0).register(() => queue.stop("test"));
-      wanted.setValue([{ segment: init, priority: 2 }]);
+      const initSignal = getRequestSignal(0);
+      getRequestSignal(1).register(() => queue.stop("test"));
+      wanted.setValue([initEntry, { segment: init, priority: 2 }]);
 
       expect(queue.getRequestedInitSegment()).toBeNull();
       expect(initSignal.isCancelled()).toBe(true);
@@ -1236,20 +1225,24 @@ describe("SegmentQueue", () => {
     it("does not apply an obsolete media priority to init after a nested update", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: init, priority: 0 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
 
-      wanted.setValue([{ segment: makeMediaSegment("A"), priority: 0 }]);
+      wanted.setValue([initEntry, { segment: makeMediaSegment("A"), priority: 0 }]);
 
-      const media = captureRequestCallbacks(0);
+      const media = captureRequestCallbacks(1);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
       media.onComplete();
 
-      const initSignal = getRequestSignal(1);
-      const mediaSignal = getRequestSignal(0);
-      mediaSignal.register(() => wanted.setValue([b]));
-      wanted.setValue([{ segment: makeMediaSegment("C"), priority: 2 }]);
+      const initSignal = getRequestSignal(0);
+      const mediaSignal = getRequestSignal(1);
+      mediaSignal.register(() => wanted.setValue([{ ...initEntry, priority: 1 }, b]));
+      wanted.setValue([
+        { ...initEntry, priority: 2 },
+        { segment: makeMediaSegment("C"), priority: 2 },
+      ]);
 
       expect(queue.getRequestedMediaSegment()).toBe(b.segment);
       expect(queue.getRequestedInitSegment()).toBe(init);
@@ -1264,11 +1257,8 @@ describe("SegmentQueue", () => {
 
     it("does not process discarded media when init arrives during its cancellation", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const wanted = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 1 };
       const parse = vi.fn(() => makeMediaChunk());
       const loaded = vi.fn();
       const ended = vi.fn();
@@ -1276,41 +1266,34 @@ describe("SegmentQueue", () => {
       queue.addEventListener("fullyLoadedSegment", loaded);
       queue.addEventListener("segmentRequestEnded", ended);
       queue.addEventListener("queueEnded", empty);
-      wanted.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
-      const media = captureRequestCallbacks(0);
+      wanted.setValue([initEntry, { segment: makeMediaSegment("A"), priority: 1 }]);
+      const media = captureRequestCallbacks(1);
       media.onChunk(parse);
       media.onAllChunksReceived();
       media.onComplete();
-      const signal = getRequestSignal(0);
+      const signal = getRequestSignal(1);
       signal.register(() => {
-        completeInit(1);
+        completeInit(0);
       });
-      wanted.setValue([]);
+      wanted.setValue([initEntry]);
       expect(parse).not.toHaveBeenCalled();
-      expect(loaded).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ isInit: true }),
-      );
-      expect(ended).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ isInit: true }),
-      );
+      expect(loaded).toHaveBeenCalledExactlyOnceWith(initEntry.segment);
+      expect(ended).toHaveBeenCalledExactlyOnceWith(initEntry.segment);
       expect(empty).toHaveBeenCalledTimes(1);
     });
 
     it("can ask for A again from the callback that cancels its deferred parsing", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const wanted = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 1 };
       const a = { segment: makeMediaSegment("A"), priority: 1 };
-      const first = [a];
+      const first = [initEntry, a];
       wanted.setValue(first);
-      const media = captureRequestCallbacks(0);
+      const media = captureRequestCallbacks(1);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
       media.onComplete();
-      const signal = getRequestSignal(0);
+      const signal = getRequestSignal(1);
       signal.register(() => wanted.setValue(first));
       wanted.setValue([]);
       expect(queue.getRequestedMediaSegment()).toBe(a.segment);
@@ -1319,11 +1302,7 @@ describe("SegmentQueue", () => {
 
     it("does not process a reused queue twice after a nested update", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const wanted = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const next = [{ segment: makeInitSegment("init"), priority: 0 }];
       wanted.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
       getRequestSignal(0).register(() => {
@@ -1337,7 +1316,7 @@ describe("SegmentQueue", () => {
 
     it("does not emit queueEnded after an end listener stops the queue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const wanted = queue.resetForContent(makeContent(), null, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const empty = vi.fn();
       queue.addEventListener("queueEnded", empty);
       queue.addEventListener("segmentRequestEnded", () => queue.stop("done"));
@@ -1349,71 +1328,61 @@ describe("SegmentQueue", () => {
 
     it("discards a replaced waiter and keeps the new head until init", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const wanted = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 1 };
       const ended: string[] = [];
       queue.addEventListener("segmentRequestEnded", (segment) => ended.push(segment.id));
       const parsed = vi.fn();
       queue.addEventListener("parsedMediaSegment", ({ segment }) => parsed(segment.id));
 
-      wanted.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
-      const segmentACallbacks = captureRequestCallbacks(0);
+      wanted.setValue([initEntry, { segment: makeMediaSegment("A"), priority: 1 }]);
+      const segmentACallbacks = captureRequestCallbacks(1);
       segmentACallbacks.onChunk(() => makeMediaChunk());
       segmentACallbacks.onAllChunksReceived();
       segmentACallbacks.onComplete();
       wanted.setValue([...wanted.getValue()]); // Same head: keep the download.
 
-      wanted.setValue([{ segment: makeMediaSegment("B"), priority: 1 }]);
+      wanted.setValue([initEntry, { segment: makeMediaSegment("B"), priority: 1 }]);
       const segmentBCallbacks = captureRequestCallbacks(2);
       segmentBCallbacks.onChunk(() => makeMediaChunk());
       segmentBCallbacks.onAllChunksReceived();
       segmentBCallbacks.onComplete();
       wanted.setValue([...wanted.getValue()]); // Same head: keep the download.
 
-      completeInit(1);
+      completeInit(0);
       expect(parsed).toHaveBeenCalledTimes(1);
       expect(parsed).toHaveBeenCalledWith("B");
-      expect(ended).toHaveLength(2);
-      expect(ended).toEqual(expect.arrayContaining(["B", "init"]));
+      expect(ended).toEqual(["init", "B"]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
       expect(wanted.getValue()).toEqual([]);
     });
 
     it("cancels the active download when switching back to a discarded waiter", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const wanted = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 1 };
       const a = { segment: makeMediaSegment("A"), priority: 1 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
-      wanted.setValue([a]);
-      const media = captureRequestCallbacks(0);
+      wanted.setValue([initEntry, a]);
+      const media = captureRequestCallbacks(1);
       const parseDiscarded = vi.fn(() => makeMediaChunk());
       media.onChunk(parseDiscarded);
       media.onAllChunksReceived();
       media.onComplete();
-      wanted.setValue([b]);
+      wanted.setValue([initEntry, b]);
       const bSignal = getRequestSignal(2);
-      wanted.setValue([a]);
+      wanted.setValue([initEntry, a]);
       expect(bSignal.isCancelled()).toBe(true);
       expect(queue.getRequestedMediaSegment()).toBe(a.segment);
       expect(mockCreateRequest).toHaveBeenCalledTimes(4);
-      completeInit(1);
+      completeInit(0);
       expect(parseDiscarded).not.toHaveBeenCalled();
     });
 
     it("discards remaining media work if its parsed listener asks for another segment", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const wanted = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 1 };
       const a = { segment: makeMediaSegment("A"), priority: 1 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
       const completed = vi.fn();
@@ -1421,15 +1390,13 @@ describe("SegmentQueue", () => {
       queue.addEventListener("parsedMediaSegment", () => {
         wanted.setValue([b]);
       });
-      wanted.setValue([a]);
-      const media = captureRequestCallbacks(0);
+      wanted.setValue([initEntry, a]);
+      const media = captureRequestCallbacks(1);
       media.onChunk(() => makeMediaChunk());
       media.onAllChunksReceived();
       media.onComplete();
-      completeInit(1);
-      expect(completed).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ isInit: true }),
-      );
+      completeInit(0);
+      expect(completed).toHaveBeenCalledExactlyOnceWith(initEntry.segment);
       expect(queue.getRequestedMediaSegment()).toBe(b.segment);
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
     });
@@ -1439,7 +1406,7 @@ describe("SegmentQueue", () => {
       mockCreateRequest.mockReturnValueOnce(request.promise);
 
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       const errorHandler = vi.fn();
       queue.addEventListener("error", errorHandler);
@@ -1455,10 +1422,10 @@ describe("SegmentQueue", () => {
   });
 
   describe("init segment downloading", () => {
-    it("starts just the configured init when explicitly requested without media", () => {
+    it("starts just the init when explicitly requested without media", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       wanted.setValue([{ segment: init, priority: 2 }]);
 
       expect(mockCreateRequest).toHaveBeenCalledTimes(1);
@@ -1476,7 +1443,7 @@ describe("SegmentQueue", () => {
     it("emits parsedInitSegment event when init chunk arrives", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const parsedInitHandler = vi.fn();
       queue.addEventListener("parsedInitSegment", parsedInitHandler);
       wanted.setValue([{ segment: init, priority: 0 }]);
@@ -1493,26 +1460,27 @@ describe("SegmentQueue", () => {
       );
     });
 
-    it("uses the first wanted media priority and cancels init when media is withdrawn", () => {
+    it("uses the explicit init priority and keeps it when media is withdrawn", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const a = { segment: makeMediaSegment("A"), priority: 5 };
       const b = { segment: makeMediaSegment("B"), priority: 0 };
-      wanted.setValue([a, b]);
+      const entry = { segment: init, priority: 5 };
+      wanted.setValue([entry, a, b]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       expect(mockCreateRequest).toHaveBeenNthCalledWith(
-        2,
+        1,
         expect.objectContaining({ segment: init }),
         5,
         expect.anything(),
         expect.anything(),
       );
-      const initSignal = getRequestSignal(1);
+      const initSignal = getRequestSignal(0);
 
-      wanted.setValue([{ ...a, priority: 1 }, b]);
-      wanted.setValue([a, b]);
-      wanted.setValue([]);
+      wanted.setValue([{ ...entry, priority: 1 }, a, b]);
+      wanted.setValue([entry, a, b]);
+      wanted.setValue([entry]);
 
       expect(mockUpdatePriority).toHaveBeenCalledWith(
         expect.objectContaining({ segment: init }),
@@ -1522,45 +1490,41 @@ describe("SegmentQueue", () => {
         expect.objectContaining({ segment: init }),
         5,
       );
-      expect(initSignal.isCancelled()).toBe(true);
-      expect(queue.getRequestedInitSegment()).toBeNull();
+      expect(initSignal.isCancelled()).toBe(false);
+      expect(queue.getRequestedInitSegment()).toBe(init);
       expect(queue.getRequestedMediaSegment()).toBeNull();
     });
 
     it("keeps the explicit init's priority when higher-priority media downloads", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       wanted.setValue([
         { segment: init, priority: 8 },
         { segment: makeMediaSegment("A"), priority: 1 },
       ]);
       expect(mockCreateRequest).toHaveBeenNthCalledWith(
-        2,
+        1,
         expect.anything(),
         8,
         expect.anything(),
         expect.anything(),
       );
 
-      captureRequestCallbacks(1).onChunk(() => makeInitChunk());
-      const media = captureRequestCallbacks(0);
+      captureRequestCallbacks(0).onChunk(() => makeInitChunk());
+      const media = captureRequestCallbacks(1);
       media.onAllChunksReceived();
       media.onComplete();
 
       expect(mockUpdatePriority).not.toHaveBeenCalled();
-      expect(wanted.getValue()).toHaveLength(2);
-      expect(wanted.getValue()[0]).toEqual({ segment: init, priority: 8 });
-      captureRequestCallbacks(1).onAllChunksReceived();
-      captureRequestCallbacks(1).onComplete();
-      expect(wanted.getValue()).toEqual([]);
+      expect(wanted.getValue().map(({ segment }) => segment.id)).toEqual(["init", "A"]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
     });
 
     it("emits queueEnded after the init of an init-only queue ended", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const events: string[] = [];
       queue.addEventListener("segmentRequestEnded", ({ id }) => events.push(id));
       queue.addEventListener("queueEnded", () => events.push("queueEnded"));
@@ -1578,22 +1542,19 @@ describe("SegmentQueue", () => {
     it("does not emit queueEnded when init ends with media still queued", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const queueEndedHandler = vi.fn();
       queue.addEventListener("queueEnded", queueEndedHandler);
       wanted.setValue([
-        { segment: makeMediaSegment("A"), priority: 1 },
         { segment: init, priority: 1 },
+        { segment: makeMediaSegment("A"), priority: 1 },
       ]);
 
-      const initCallbacks = captureRequestCallbacks(1);
-      initCallbacks.onChunk(() => makeInitChunk());
-      initCallbacks.onAllChunksReceived();
-      initCallbacks.onComplete();
+      completeInit(0);
       expect(queueEndedHandler).not.toHaveBeenCalled();
 
-      captureRequestCallbacks(0).onAllChunksReceived();
-      captureRequestCallbacks(0).onComplete();
+      captureRequestCallbacks(1).onAllChunksReceived();
+      captureRequestCallbacks(1).onComplete();
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       expect(queueEndedHandler).toHaveBeenCalledTimes(1);
     });
@@ -1601,7 +1562,7 @@ describe("SegmentQueue", () => {
     it("cancels the init-only request when the wanted list is cleared", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       wanted.setValue([{ segment: init, priority: 2 }]);
       const signal = getRequestSignal(0);
 
@@ -1611,26 +1572,10 @@ describe("SegmentQueue", () => {
       expect(mockUpdatePriority).not.toHaveBeenCalled();
     });
 
-    it("keeps an explicit init request when only media still needs it", () => {
+    it("ignores init entries after the head without implicitly requesting them", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
-      wanted.setValue([{ segment: init, priority: 2 }]);
-      wanted.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
-
-      expect(getRequestSignal(0).isCancelled()).toBe(false);
-      expect(queue.getRequestedInitSegment()).toBe(init);
-      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
-      expect(mockUpdatePriority).toHaveBeenCalledWith(
-        expect.objectContaining({ segment: init }),
-        1,
-      );
-    });
-
-    it("ignores misplaced init entries and uses the first media priority", () => {
-      const queue = new SegmentQueue(fetcher, interruptedRef);
-      const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const a = { segment: makeMediaSegment("A"), priority: 3 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
       const initItem = { segment: init, priority: 2 };
@@ -1646,35 +1591,18 @@ describe("SegmentQueue", () => {
         expect.anything(),
         expect.anything(),
       );
-      expect(mockCreateRequest).toHaveBeenNthCalledWith(
-        2,
-        expect.objectContaining({ segment: init }),
-        a.priority,
-        expect.anything(),
-        expect.anything(),
-      );
+      expect(mockCreateRequest).toHaveBeenCalledTimes(1);
       expect(wanted.getValue()).toEqual([a, b]);
       expect(mockLog.error).toHaveBeenCalledTimes(2);
 
-      const initCallbacks = captureRequestCallbacks(1);
-      initCallbacks.onChunk(() => makeInitChunk());
       const mediaCallbacks = captureRequestCallbacks(0);
       mediaCallbacks.onAllChunksReceived();
       mediaCallbacks.onComplete();
-      expect(wanted.getValue()).toEqual([a, b]);
-      expect(queue.getRequestedMediaSegment()).toBe(a.segment);
-      expect(mockUpdatePriority).not.toHaveBeenCalled();
-
-      initCallbacks.onAllChunksReceived();
-      initCallbacks.onComplete();
+      expect(wanted.getValue()).toEqual([b]);
       expect(queue.getRequestedMediaSegment()).toBe(b.segment);
-      expect(wanted.getValue()).toEqual([b]);
-      wanted.setValue([b, initItem]);
-      expect(wanted.getValue()).toEqual([b]);
-      expect(mockLog.error).toHaveBeenCalledTimes(3);
-      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
 
-      const bCallbacks = captureRequestCallbacks(2);
+      const bCallbacks = captureRequestCallbacks(1);
       bCallbacks.onAllChunksReceived();
       bCallbacks.onComplete();
       expect(queueEnded).toHaveBeenCalledTimes(1);
@@ -1684,7 +1612,7 @@ describe("SegmentQueue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const initItem = { segment: init, priority: 2 };
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       wanted.setValue([initItem]);
       const first = captureRequestCallbacks(0);
       first.onChunk(() => makeInitChunk());
@@ -1692,7 +1620,7 @@ describe("SegmentQueue", () => {
       first.onComplete();
       expect(mockCreateRequest).toHaveBeenCalledTimes(1);
 
-      const next = queue.resetForContent(makeContent(), init, undefined);
+      const next = queue.resetForContent(makeContent(), undefined);
       next.setValue([initItem]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
       expect(queue.getRequestedInitSegment()).toBe(init);
@@ -1701,14 +1629,14 @@ describe("SegmentQueue", () => {
     it("delivers init to all listeners before media requested from a parsedInitSegment listener", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const initEntry = { segment: init, priority: 1 };
       const media = makeMediaSegment("media");
       const events: string[] = [];
       const parseMedia = vi.fn(() => makeMediaChunk());
       queue.addEventListener("parsedInitSegment", ({ segment }) => {
         expect(segment).toBe(init);
-        wanted.setValue([{ segment: media, priority: 1 }]);
+        wanted.setValue([initEntry, { segment: media, priority: 1 }]);
         captureRequestCallbacks(1).onChunk(parseMedia);
       });
       queue.addEventListener("parsedInitSegment", () => events.push("init"));
@@ -1720,33 +1648,40 @@ describe("SegmentQueue", () => {
       expect(events).toEqual(["init", "media"]);
     });
 
-    it("ignores a different init without blocking media or its required init", () => {
+    it("replaces a pending init and its dependent media request when the init changes", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const init = makeInitSegment("init");
+      const first = { segment: makeInitSegment("init"), priority: 1 };
       const other = { segment: makeInitSegment("other"), priority: 2 };
       const media = { segment: makeMediaSegment("media"), priority: 1 };
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      wanted.setValue([first, media]);
+      const obsoleteParse = vi.fn(() => makeMediaChunk());
+      captureRequestCallbacks(1).onChunk(obsoleteParse);
 
-      wanted.setValue([other]);
-      expect(mockCreateRequest).not.toHaveBeenCalled();
-      expect(mockLog.error).toHaveBeenCalledTimes(1);
       wanted.setValue([other, media]);
-      expect(wanted.getValue()).toEqual([media]);
+      expect(getRequestSignal(0).isCancelled()).toBe(true);
+      expect(getRequestSignal(1).isCancelled()).toBe(true);
+      expect(obsoleteParse).not.toHaveBeenCalled();
+      expect(queue.getRequestedInitSegment()).toBe(other.segment);
+      expect(queue.getRequestedMediaSegment()).toBeNull();
+      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
+
+      completeInit(2, 90000);
+      const parse = vi.fn(() => makeMediaChunk());
+      captureRequestCallbacks(3).onChunk(parse);
+      expect(parse).toHaveBeenCalledExactlyOnceWith(90000);
       expect(queue.getRequestedMediaSegment()).toBe(media.segment);
-      expect(queue.getRequestedInitSegment()).toBe(init);
-      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
     });
 
-    it("removes finished media from the latest queue when its listener adds init at the head", () => {
+    it("does not consume requeued media when its listener adds an init at the head", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const initEntry = { segment: init, priority: 2 };
       const a = { segment: makeMediaSegment("A"), priority: 1 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
       wanted.setValue([a, b]);
       const media = captureRequestCallbacks(0);
-      completeInit(1);
       queue.addEventListener("fullyLoadedSegment", (segment) => {
         if (segment === a.segment) {
           wanted.setValue([initEntry, a, b]);
@@ -1755,18 +1690,17 @@ describe("SegmentQueue", () => {
 
       media.onAllChunksReceived();
       media.onComplete();
-      expect(wanted.getValue()).toEqual([initEntry, b]);
-      expect(queue.getRequestedMediaSegment()).toBeNull();
-      completeInit(2);
-      expect(wanted.getValue()).toEqual([b]);
-      expect(queue.getRequestedMediaSegment()).toBe(b.segment);
-      expect(mockCreateRequest).toHaveBeenCalledTimes(4);
+      expect(wanted.getValue()).toEqual([initEntry, a, b]);
+      expect(queue.getRequestedMediaSegment()).toBe(a.segment);
+      completeInit(1);
+      expect(wanted.getValue()).toEqual([a, b]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
     });
 
     it("requests init again from its end listener before emitting queueEnded", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const entry = { segment: init, priority: 2 };
       const ended = vi.fn();
       const parsed = vi.fn();
@@ -1791,27 +1725,23 @@ describe("SegmentQueue", () => {
       expect(queue.getRequestedInitSegment()).toBeNull();
       expect(ended).toHaveBeenCalledTimes(1);
       expect(mockLog.warn).not.toHaveBeenCalled();
-
-      wanted.setValue([{ segment: makeInitSegment("other"), priority: 2 }]);
-      expect(mockLog.error).toHaveBeenCalledTimes(1);
-      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
     });
 
     it("cancels ongoing media and restarts it only after the repeated init ends", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const entry = { segment: init, priority: 2 };
       const media = { segment: makeMediaSegment("A"), priority: 1 };
       const parsed = vi.fn();
       queue.addEventListener("parsedMediaSegment", parsed);
-      wanted.setValue([media]);
-      completeInit(1);
-      const cancelled = captureRequestCallbacks(0);
+      wanted.setValue([entry, media]);
+      completeInit(0);
+      const cancelled = captureRequestCallbacks(1);
 
       wanted.setValue([entry, media, entry]);
       expect(wanted.getValue()).toEqual([entry, media]);
-      expect(mockCreateRequest.mock.calls[0][3].isCancelled()).toBe(true);
+      expect(getRequestSignal(1).isCancelled()).toBe(true);
       expect(mockCreateRequest.mock.calls[2][1]).toBe(entry.priority);
       expect(queue.getRequestedInitSegment()).toBe(init);
       expect(queue.getRequestedMediaSegment()).toBeNull();
@@ -1837,7 +1767,7 @@ describe("SegmentQueue", () => {
     it("cancels a withdrawn repeated init and starts the wanted media immediately", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const entry = { segment: init, priority: 8 };
       const a = { segment: makeMediaSegment("A"), priority: 3 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
@@ -1854,10 +1784,61 @@ describe("SegmentQueue", () => {
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
     });
 
+    it("parses media with the timescale from the repeated init", () => {
+      const queue = new SegmentQueue(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const entry = { segment: init, priority: 2 };
+      const media = { segment: makeMediaSegment("A"), priority: 1 };
+      wanted.setValue([entry]);
+      completeInit(0);
+
+      wanted.setValue([entry, media]);
+      const repeat = captureRequestCallbacks(1);
+      repeat.onChunk(() => makeInitChunk(90000));
+      repeat.onAllChunksReceived();
+      repeat.onComplete();
+
+      const parse = vi.fn(() => makeMediaChunk());
+      captureRequestCallbacks(2).onChunk(parse);
+      expect(parse).toHaveBeenCalledWith(90000);
+    });
+
+    it("parses media requested on a repeated init's end with that init's timescale", () => {
+      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
+      const init = makeInitSegment("init");
+      const media = makeMediaSegment("media");
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const parse = vi.fn(() => makeMediaChunk());
+      mockCreateRequest.mockImplementation(({ segment }, _priority, callbacks) => {
+        if (segment === media) {
+          callbacks.onChunk(parse); // synchronous chunk delivery
+        }
+      });
+
+      wanted.setValue([{ segment: init, priority: 1 }]);
+      completeInit(0); // 48000
+
+      wanted.setValue([{ segment: init, priority: 1 }]);
+      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
+      queue.addEventListener("segmentRequestEnded", (segment) => {
+        if (segment === init) {
+          wanted.setValue([{ segment: media, priority: 1 }]);
+        }
+      });
+      const repeatedInit = captureRequestCallbacks(1);
+      repeatedInit.onChunk(() => makeInitChunk(90000));
+      repeatedInit.onAllChunksReceived();
+      repeatedInit.onComplete();
+
+      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
+      expect(parse).toHaveBeenCalledExactlyOnceWith(90000);
+    });
+
     it("lets a repeated init finish when withdrawn after fullyLoadedSegment", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const entry = { segment: init, priority: 2 };
       const media = { segment: makeMediaSegment("A"), priority: 1 };
       wanted.setValue([entry]);
@@ -1880,7 +1861,7 @@ describe("SegmentQueue", () => {
     it("keeps the queue submitted while cancelling a repeated init", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const entry = { segment: init, priority: 2 };
       const a = { segment: makeMediaSegment("A"), priority: 1 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
@@ -1899,7 +1880,7 @@ describe("SegmentQueue", () => {
     it("does not start media twice when the repeated init's end listener changes the queue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const entry = { segment: init, priority: 2 };
       const a = { segment: makeMediaSegment("A"), priority: 1 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
@@ -1916,7 +1897,7 @@ describe("SegmentQueue", () => {
     it("emits fullyLoadedSegment for init segment after onAllChunksReceived", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const initSeg = makeInitSegment("init-1");
-      const downloadQueue = queue.resetForContent(makeContent(), initSeg, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const fullyLoadedHandler = vi.fn();
       queue.addEventListener("fullyLoadedSegment", fullyLoadedHandler);
       downloadQueue.setValue([{ segment: initSeg, priority: 0 }]);
@@ -1932,7 +1913,7 @@ describe("SegmentQueue", () => {
     it("lets fully loaded init finish after a queue update", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const initSeg = makeInitSegment("init-1");
-      const downloadQueue = queue.resetForContent(makeContent(), initSeg, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       let requestedOnEnd: unknown;
       const requestEndedHandler = vi.fn(() => {
         requestedOnEnd = queue.getRequestedInitSegment();
@@ -1963,7 +1944,7 @@ describe("SegmentQueue", () => {
     it("does not start media requests when interrupted from the start", () => {
       const interrupted = makeInterruptedRef(true);
       const queue = new SegmentQueue(fetcher, interrupted);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       downloadQueue.setValue([{ segment: makeMediaSegment("s1"), priority: 1 }]);
 
@@ -1976,7 +1957,7 @@ describe("SegmentQueue", () => {
         requested(segment);
       });
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const segA = makeMediaSegment("A");
       const segB = makeMediaSegment("B");
       const segC = makeMediaSegment("C");
@@ -2011,34 +1992,37 @@ describe("SegmentQueue", () => {
       });
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const initSeg = makeInitSegment("I");
-      const downloadQueue = queue.resetForContent(makeContent(), initSeg, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: initSeg, priority: 1 };
       const segA = makeMediaSegment("A");
       const segB = makeMediaSegment("B");
       const segC = makeMediaSegment("C");
       const requestEndedHandler = vi.fn();
       queue.addEventListener("segmentRequestEnded", requestEndedHandler);
       queue.addEventListener("fullyLoadedSegment", (segment) => {
-        if (segment === segA) {
-          downloadQueue.setValue([{ segment: segB, priority: 1 }]);
-          interruptedRef.setValue(false);
-          downloadQueue.setValue([{ segment: segC, priority: 1 }]);
+        if (segment.isInit) {
+          return;
         }
+        downloadQueue.setValue([{ segment: segB, priority: 1 }]);
+        interruptedRef.setValue(false);
+        downloadQueue.setValue([{ segment: segC, priority: 1 }]);
       });
 
-      downloadQueue.setValue([{ segment: segA, priority: 1 }]);
+      downloadQueue.setValue([initEntry, { segment: segA, priority: 1 }]);
       interruptedRef.setValue(true);
-      const callbacks = captureRequestCallbacks(0);
+      const callbacks = captureRequestCallbacks(1);
       callbacks.onChunk(() => makeMediaChunk());
       callbacks.onAllChunksReceived();
       callbacks.onComplete();
 
-      completeInit(1);
+      // The init segment arrives, the media segment can now finish
+      completeInit(0);
 
       expect(requested).toHaveBeenCalledTimes(3);
-      expect(requested).toHaveBeenNthCalledWith(1, segA);
-      expect(requested).toHaveBeenNthCalledWith(2, initSeg);
+      expect(requested).toHaveBeenNthCalledWith(1, initSeg);
+      expect(requested).toHaveBeenNthCalledWith(2, segA);
       expect(requested).toHaveBeenNthCalledWith(3, segC);
-      expect(getRequestSignal(0).isCancelled()).toBe(false);
+      expect(getRequestSignal(1).isCancelled()).toBe(false);
       expect(requestEndedHandler).toHaveBeenCalledTimes(2);
       expect(requestEndedHandler).toHaveBeenCalledWith(segA);
       expect(requestEndedHandler).toHaveBeenCalledWith(initSeg);
@@ -2047,7 +2031,7 @@ describe("SegmentQueue", () => {
 
     it("keeps the in-flight media request when interruption ends", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const queueEndedHandler = vi.fn();
       queue.addEventListener("queueEnded", queueEndedHandler);
       const segA = makeMediaSegment("A");
@@ -2064,7 +2048,7 @@ describe("SegmentQueue", () => {
 
     it("keeps the in-flight media request when interruption ends twice", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const segA = makeMediaSegment("A");
       downloadQueue.setValue([{ segment: segA, priority: 1 }]);
 
@@ -2078,7 +2062,7 @@ describe("SegmentQueue", () => {
 
     it("starts the next media request only once interruption ends", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
       const segA = makeMediaSegment("A");
       const segB = makeMediaSegment("B");
       downloadQueue.setValue([
@@ -2111,7 +2095,7 @@ describe("SegmentQueue", () => {
         requested(segment.id);
       });
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const wanted = queue.resetForContent(makeContent(), null, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const want = (id: string) =>
         wanted.setValue([{ segment: makeMediaSegment(id), priority: 1 }]);
       want("A");
@@ -2138,7 +2122,7 @@ describe("SegmentQueue", () => {
 
     it("keeps the second entry's priority when the first completes during cancellation", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
-      const wanted = queue.resetForContent(makeContent(), null, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
       const b = makeMediaSegment("B");
       wanted.setValue([{ segment: makeMediaSegment("A"), priority: 3 }]);
       interruptedRef.setValue(true);
@@ -2165,7 +2149,7 @@ describe("SegmentQueue", () => {
     it("resumes media requests when interrupted flag goes back to false", () => {
       const interrupted = makeInterruptedRef(true);
       const queue = new SegmentQueue(fetcher, interrupted);
-      const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
 
       downloadQueue.setValue([{ segment: makeMediaSegment("s1"), priority: 1 }]);
 
@@ -2183,55 +2167,48 @@ describe("SegmentQueue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const media = makeMediaSegment("media");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
+      const wanted = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: init, priority: 1 };
       const parse = vi.fn(() => makeMediaChunk());
       const ended = vi.fn();
       queue.addEventListener("segmentRequestEnded", ended);
-      wanted.setValue([{ segment: media, priority: 1 }]);
+      wanted.setValue([initEntry, { segment: media, priority: 1 }]);
 
-      const mediaCallbacks = captureRequestCallbacks(0);
+      const mediaCallbacks = captureRequestCallbacks(1);
       mediaCallbacks.onChunk(parse);
       mediaCallbacks.onAllChunksReceived();
       mediaCallbacks.onComplete();
       expect(parse).not.toHaveBeenCalled();
 
-      const initCallbacks = captureRequestCallbacks(1);
+      const initCallbacks = captureRequestCallbacks(0);
       initCallbacks.onAllChunksReceived();
       initCallbacks.onComplete();
       expect(mockLog.warn).toHaveBeenCalledTimes(1);
       expect(parse).toHaveBeenCalledWith(undefined);
       expect(ended).toHaveBeenCalledTimes(2);
-      expect(ended).toHaveBeenCalledWith(media);
-      expect(ended).toHaveBeenCalledWith(init);
+      expect(ended).toHaveBeenNthCalledWith(1, init);
+      expect(ended).toHaveBeenNthCalledWith(2, media);
     });
 
     it("delays media parsing until the init request ends", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const downloadQueue = queue.resetForContent(
-        makeContent(),
-        makeInitSegment("init"),
-        undefined,
-      );
+      const downloadQueue = queue.resetForContent(makeContent(), undefined);
+      const initEntry = { segment: makeInitSegment("init"), priority: 0 };
 
       const parsedMediaHandler = vi.fn();
       queue.addEventListener("parsedMediaSegment", parsedMediaHandler);
 
       const mediaSeg = makeMediaSegment("media-1");
 
-      // Media demand also requests the configured init.
-      downloadQueue.setValue([{ segment: mediaSeg, priority: 0 }]);
-
-      // Two createRequest calls: one for init, one for media
+      downloadQueue.setValue([initEntry, { segment: mediaSeg, priority: 0 }]);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
 
       const parse = vi.fn(() => makeMediaChunk("x"));
-      captureRequestCallbacks(0).onChunk(parse);
+      captureRequestCallbacks(1).onChunk(parse);
       expect(parse).not.toHaveBeenCalled();
 
-      const initCbs = captureRequestCallbacks(1);
-      initCbs.onChunk(() => makeInitChunk());
+      const initCbs = captureRequestCallbacks(0);
       initCbs.onChunk(() => makeInitChunk(90000));
-      initCbs.onChunk(() => makeInitChunk());
       initCbs.onAllChunksReceived();
       expect(parse).not.toHaveBeenCalled();
       expect(parsedMediaHandler).not.toHaveBeenCalled();
@@ -2239,75 +2216,6 @@ describe("SegmentQueue", () => {
       initCbs.onComplete();
       expect(parse).toHaveBeenCalledExactlyOnceWith(90000);
       expect(parsedMediaHandler).toHaveBeenCalledTimes(1);
-    });
-
-    it("parses media requested on a repeated init's end with that init's timescale", () => {
-      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const init = makeInitSegment("init");
-      const media = makeMediaSegment("media");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
-      const parse = vi.fn(() => makeMediaChunk());
-      mockCreateRequest.mockImplementation(({ segment }, _priority, callbacks) => {
-        if (segment === media) {
-          callbacks.onChunk(parse); // synchronous chunk delivery
-        }
-      });
-
-      wanted.setValue([{ segment: init, priority: 1 }]);
-      completeInit(0); // 48000
-
-      wanted.setValue([{ segment: init, priority: 1 }]);
-      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
-      queue.addEventListener("segmentRequestEnded", (segment) => {
-        if (segment === init) {
-          wanted.setValue([{ segment: media, priority: 1 }]);
-        }
-      });
-      const repeatedInit = captureRequestCallbacks(1);
-      repeatedInit.onChunk(() => makeInitChunk(90000));
-      repeatedInit.onAllChunksReceived();
-      repeatedInit.onComplete();
-
-      expect(mockCreateRequest).toHaveBeenCalledTimes(3);
-      expect(parse).toHaveBeenCalledExactlyOnceWith(90000);
-    });
-
-    it("does not request init again when re-added while it releases waiting media", () => {
-      const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-      const init = makeInitSegment("init");
-      const media = makeMediaSegment("media");
-      const wanted = queue.resetForContent(makeContent(), init, undefined);
-      const fullyLoaded = vi.fn();
-      const ended = vi.fn();
-      queue.addEventListener("fullyLoadedSegment", fullyLoaded);
-      queue.addEventListener("segmentRequestEnded", ended);
-      queue.addEventListener("parsedMediaSegment", () => {
-        wanted.setValue([
-          { segment: init, priority: 1 },
-          { segment: media, priority: 1 },
-        ]);
-      });
-
-      wanted.setValue([
-        { segment: init, priority: 1 },
-        { segment: media, priority: 1 },
-      ]);
-      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
-      const mediaCallbacks = captureRequestCallbacks(0);
-      const mediaSignal = getRequestSignal(0);
-      mediaCallbacks.onChunk(() => makeMediaChunk());
-      mediaCallbacks.onAllChunksReceived();
-      mediaCallbacks.onComplete();
-
-      completeInit(1);
-
-      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
-      expect(mediaSignal.isCancelled()).toBe(false);
-      expect(fullyLoaded).toHaveBeenCalledWith(media);
-      expect(ended).toHaveBeenCalledTimes(2);
-      expect(ended).toHaveBeenCalledWith(media);
-      expect(ended).toHaveBeenCalledWith(init);
-      expect(queue.getRequestedInitSegment()).toBe(null);
     });
   });
 
@@ -2319,7 +2227,7 @@ describe("SegmentQueue", () => {
         }),
     );
     const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-    const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+    const downloadQueue = queue.resetForContent(makeContent(), undefined);
     const onError = vi.fn();
     const onFullyLoaded = vi.fn();
     queue.addEventListener("error", onError);
@@ -2342,26 +2250,26 @@ describe("SegmentQueue", () => {
 
   it("reports a media parse error when init arrives after the download", async () => {
     const request = createDeferredPromise<void>();
-    mockCreateRequest.mockImplementationOnce(
-      (_content, _priority, _callbacks, signal) => {
+    mockCreateRequest
+      .mockImplementationOnce(noop)
+      .mockImplementationOnce((_content, _priority, _callbacks, signal) => {
         signal.register(request.reject);
         return request.promise;
-      },
-    );
+      });
     const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-    const downloadQueue = queue.resetForContent(
-      makeContent(),
-      makeInitSegment("init"),
-      undefined,
-    );
+    const downloadQueue = queue.resetForContent(makeContent(), undefined);
+    const initEntry = { segment: makeInitSegment("init"), priority: 1 };
     const onError = vi.fn();
     const onFullyLoaded = vi.fn();
     queue.addEventListener("error", onError);
     queue.addEventListener("fullyLoadedSegment", onFullyLoaded);
-    downloadQueue.setValue([{ segment: makeMediaSegment("media"), priority: 1 }]);
+    downloadQueue.setValue([
+      initEntry,
+      { segment: makeMediaSegment("media"), priority: 1 },
+    ]);
 
     const parseError = new Error("Cannot parse the chunk");
-    const mediaCallbacks = captureRequestCallbacks(0);
+    const mediaCallbacks = captureRequestCallbacks(1);
     mediaCallbacks.onChunk(() => {
       throw parseError;
     });
@@ -2370,22 +2278,16 @@ describe("SegmentQueue", () => {
     request.resolve();
     await Promise.resolve();
     expect(onError).not.toHaveBeenCalled();
-    completeInit(1);
+    completeInit(0, 90000);
 
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalledWith(parseError);
-    expect(onFullyLoaded).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ isInit: true }),
-    );
+    expect(onFullyLoaded).toHaveBeenCalledExactlyOnceWith(initEntry.segment);
   });
 
   it("reports an init segment parse error", () => {
     const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-    const downloadQueue = queue.resetForContent(
-      makeContent(),
-      makeInitSegment("init"),
-      undefined,
-    );
+    const downloadQueue = queue.resetForContent(makeContent(), undefined);
     const onError = vi.fn();
     const onParsedInit = vi.fn();
     const onFullyLoaded = vi.fn();
@@ -2412,12 +2314,12 @@ describe("SegmentQueue", () => {
   it("does not emit an old init chunk when parsing resets the queue", () => {
     const queue = new SegmentQueue(fetcher, interruptedRef);
     const initSeg = makeInitSegment("init");
-    const downloadQueue = queue.resetForContent(makeContent(), initSeg, undefined);
+    const downloadQueue = queue.resetForContent(makeContent(), undefined);
     downloadQueue.setValue([{ segment: initSeg, priority: 1 }]);
 
     const onParsed = vi.fn();
     const parse = vi.fn(() => {
-      queue.resetForContent(makeContent(), null, undefined);
+      queue.resetForContent(makeContent(), undefined);
       queue.addEventListener("parsedInitSegment", onParsed);
       return makeInitChunk(90000);
     });
@@ -2429,12 +2331,12 @@ describe("SegmentQueue", () => {
 
   it("does not emit an old media chunk when parsing resets the queue", () => {
     const queue = new SegmentQueue(fetcher, interruptedRef);
-    const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+    const downloadQueue = queue.resetForContent(makeContent(), undefined);
     downloadQueue.setValue([{ segment: makeMediaSegment("media"), priority: 1 }]);
 
     const onParsed = vi.fn();
     const parse = vi.fn(() => {
-      queue.resetForContent(makeContent(), null, undefined);
+      queue.resetForContent(makeContent(), undefined);
       queue.addEventListener("parsedMediaSegment", onParsed);
       return makeMediaChunk();
     });
@@ -2446,26 +2348,26 @@ describe("SegmentQueue", () => {
 
   it("does not emit an old deferred media chunk when parsing resets the queue", () => {
     const queue = new SegmentQueue(fetcher, interruptedRef);
-    const downloadQueue = queue.resetForContent(
-      makeContent(),
-      makeInitSegment("init"),
-      undefined,
-    );
-    downloadQueue.setValue([{ segment: makeMediaSegment("media"), priority: 1 }]);
+    const downloadQueue = queue.resetForContent(makeContent(), undefined);
+    const initEntry = { segment: makeInitSegment("init"), priority: 1 };
+    downloadQueue.setValue([
+      initEntry,
+      { segment: makeMediaSegment("media"), priority: 1 },
+    ]);
 
     const onParsed = vi.fn();
     const parse = vi.fn(() => {
-      queue.resetForContent(makeContent(), null, undefined);
+      queue.resetForContent(makeContent(), undefined);
       queue.addEventListener("parsedMediaSegment", onParsed);
       return makeMediaChunk();
     });
-    const callbacks = captureRequestCallbacks(0);
+    const callbacks = captureRequestCallbacks(1);
     callbacks.onChunk(parse);
     // Parsing waits for the init segment
     expect(parse).not.toHaveBeenCalled();
     callbacks.onAllChunksReceived();
     callbacks.onComplete();
-    completeInit(1);
+    completeInit(0, 90000);
 
     expect(parse).toHaveBeenCalledTimes(1);
     expect(onParsed).not.toHaveBeenCalled();
@@ -2473,18 +2375,18 @@ describe("SegmentQueue", () => {
 
   it("ignores a deferred parse error of a media segment no longer needed", () => {
     const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-    const downloadQueue = queue.resetForContent(
-      makeContent(),
-      makeInitSegment("init"),
-      undefined,
-    );
+    const downloadQueue = queue.resetForContent(makeContent(), undefined);
+    const initEntry = { segment: makeInitSegment("init"), priority: 1 };
     const onError = vi.fn();
     queue.addEventListener("error", onError);
-    downloadQueue.setValue([{ segment: makeMediaSegment("media-1"), priority: 1 }]);
+    downloadQueue.setValue([
+      initEntry,
+      { segment: makeMediaSegment("media-1"), priority: 1 },
+    ]);
 
     // The first media segment is fully loaded but its parsing waits for the
     // init segment.
-    const mediaCallbacks = captureRequestCallbacks(0);
+    const mediaCallbacks = captureRequestCallbacks(1);
     mediaCallbacks.onChunk(() => {
       throw new Error("Cannot parse the chunk");
     });
@@ -2493,10 +2395,10 @@ describe("SegmentQueue", () => {
 
     // Another media segment is now the most needed one.
     const nextMedia = makeMediaSegment("media-2");
-    downloadQueue.setValue([{ segment: nextMedia, priority: 1 }]);
+    downloadQueue.setValue([initEntry, { segment: nextMedia, priority: 1 }]);
     expect(queue.getRequestedMediaSegment()).toBe(nextMedia);
 
-    completeInit(1);
+    completeInit(0, 90000);
 
     expect(onError).not.toHaveBeenCalled();
     expect(queue.getRequestedMediaSegment()).toBe(nextMedia);
@@ -2506,16 +2408,12 @@ describe("SegmentQueue", () => {
 
   it("ignores an init processing failure after cancellation during startup", async () => {
     const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-    const downloadQueue = queue.resetForContent(
-      makeContent(),
-      makeInitSegment("init"),
-      undefined,
-    );
+    const downloadQueue = queue.resetForContent(makeContent(), undefined);
     const onError = vi.fn();
     const replacement = makeMediaSegment("replacement");
     queue.addEventListener("error", onError);
     queue.addEventListener("parsedInitSegment", () => {
-      const nextQueue = queue.resetForContent(makeContent(), null, undefined);
+      const nextQueue = queue.resetForContent(makeContent(), undefined);
       nextQueue.setValue([{ segment: replacement, priority: 1 }]);
       throw new Error("Processing failed after cancellation");
     });
@@ -2534,10 +2432,10 @@ describe("SegmentQueue", () => {
   it("can request the same init on new content from its fetcher's cancellation callback", () => {
     const queue = new SegmentQueue(fetcher, interruptedRef);
     const init = makeInitSegment("I");
-    const wanted = queue.resetForContent(makeContent(), init, undefined);
+    const wanted = queue.resetForContent(makeContent(), undefined);
     mockCreateRequest.mockImplementationOnce((_ctx, _priority, _callbacks, signal) => {
       signal.register(() => {
-        const nextQueue = queue.resetForContent(makeContent(), init, undefined);
+        const nextQueue = queue.resetForContent(makeContent(), undefined);
         nextQueue.setValue([{ segment: init, priority: 0 }]);
       });
       return new Promise(noop);
@@ -2552,7 +2450,7 @@ describe("SegmentQueue", () => {
   it("ignores init chunks from a synchronous cancellation callback", () => {
     const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
     const init = makeInitSegment("initial");
-    const downloadQueue = queue.resetForContent(makeContent(), init, undefined);
+    const downloadQueue = queue.resetForContent(makeContent(), undefined);
     const onError = vi.fn();
     queue.addEventListener("error", onError);
     const initial = { segment: init, priority: 0 };
@@ -2571,14 +2469,14 @@ describe("SegmentQueue", () => {
 
     expect(signal.isCancelled()).toBe(true);
     expect(onError).not.toHaveBeenCalled();
-    const nextQueue = queue.resetForContent(makeContent(), init, undefined);
+    const nextQueue = queue.resetForContent(makeContent(), undefined);
     nextQueue.setValue([initial]);
     expect(mockCreateRequest).toHaveBeenCalledTimes(2);
   });
 
   it("ignores a media processing failure before its cancellation listener runs", () => {
     const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
-    const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
+    const downloadQueue = queue.resetForContent(makeContent(), undefined);
     const onError = vi.fn();
     queue.addEventListener("error", onError);
     const initial = { segment: makeMediaSegment("initial"), priority: 0 };
