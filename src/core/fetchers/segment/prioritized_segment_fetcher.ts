@@ -59,6 +59,8 @@ export default function applyPrioritizerToSegmentFetcher<TSegmentDataType>(
               if (signal.isCancelled()) {
                 return;
               }
+              // TODO: Should this request still be able to interrupt other requests
+              // once all its chunks have been received?
               allChunksReceived.setValue(true);
               callbacks.onAllChunksReceived();
             },

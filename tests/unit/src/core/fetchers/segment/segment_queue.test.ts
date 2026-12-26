@@ -1493,7 +1493,7 @@ describe("SegmentQueue", () => {
       );
     });
 
-    it("uses the first wanted media priority and cancels init when media is withdrawn", () => {
+    it("uses the first media segment's priority for init and cancels init when the queue is cleared", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
@@ -1797,7 +1797,7 @@ describe("SegmentQueue", () => {
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
     });
 
-    it("cancels ongoing media and restarts it only after the repeated init ends", () => {
+    it("cancels media when init is requested again and restarts it only after init finishes", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
@@ -1820,13 +1820,13 @@ describe("SegmentQueue", () => {
       cancelled.onComplete();
       expect(parsed).not.toHaveBeenCalled();
 
-      const repeat = captureRequestCallbacks(2);
-      repeat.onChunk(() => makeInitChunk(48000));
-      repeat.onAllChunksReceived();
+      const secondInitRequest = captureRequestCallbacks(2);
+      secondInitRequest.onChunk(() => makeInitChunk(48000));
+      secondInitRequest.onAllChunksReceived();
       interruptedRef.setValue(true);
       interruptedRef.setValue(false);
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
-      repeat.onComplete();
+      secondInitRequest.onComplete();
       expect(wanted.getValue()).toEqual([media]);
       expect(queue.getRequestedMediaSegment()).toBe(media.segment);
       expect(mockCreateRequest).toHaveBeenCalledTimes(4);
@@ -1834,7 +1834,7 @@ describe("SegmentQueue", () => {
       expect(parsed).toHaveBeenCalledTimes(1);
     });
 
-    it("cancels a withdrawn repeated init and starts the wanted media immediately", () => {
+    it("cancels the second init request and starts media immediately when init is removed from the queue", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
@@ -1854,7 +1854,7 @@ describe("SegmentQueue", () => {
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
     });
 
-    it("lets a repeated init finish when withdrawn after fullyLoadedSegment", () => {
+    it("lets the second init request finish if init is removed from the queue after fullyLoadedSegment", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
@@ -1864,20 +1864,20 @@ describe("SegmentQueue", () => {
       completeInit(0);
 
       wanted.setValue([entry, media]);
-      const repeat = captureRequestCallbacks(1);
-      repeat.onChunk(() => makeInitChunk(48000));
-      repeat.onAllChunksReceived();
+      const secondInitRequest = captureRequestCallbacks(1);
+      secondInitRequest.onChunk(() => makeInitChunk(48000));
+      secondInitRequest.onAllChunksReceived();
       wanted.setValue([media]);
       expect(mockCreateRequest.mock.calls[1][3].isCancelled()).toBe(false);
       expect(queue.getRequestedInitSegment()).toBe(init);
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
 
-      repeat.onComplete();
+      secondInitRequest.onComplete();
       expect(queue.getRequestedMediaSegment()).toBe(media.segment);
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
     });
 
-    it("keeps the queue submitted while cancelling a repeated init", () => {
+    it("uses the queue set by the second init request's cancellation callback", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
@@ -1896,7 +1896,7 @@ describe("SegmentQueue", () => {
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
     });
 
-    it("does not start media twice when the repeated init's end listener changes the queue", () => {
+    it("starts media only once when a listener changes the queue as the second init request ends", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
@@ -2241,7 +2241,7 @@ describe("SegmentQueue", () => {
       expect(parsedMediaHandler).toHaveBeenCalledTimes(1);
     });
 
-    it("parses media requested on a repeated init's end with that init's timescale", () => {
+    it("uses the new timescale to parse media requested when the second init request ends", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const media = makeMediaSegment("media");
@@ -2263,10 +2263,10 @@ describe("SegmentQueue", () => {
           wanted.setValue([{ segment: media, priority: 1 }]);
         }
       });
-      const repeatedInit = captureRequestCallbacks(1);
-      repeatedInit.onChunk(() => makeInitChunk(90000));
-      repeatedInit.onAllChunksReceived();
-      repeatedInit.onComplete();
+      const secondInitRequest = captureRequestCallbacks(1);
+      secondInitRequest.onChunk(() => makeInitChunk(90000));
+      secondInitRequest.onAllChunksReceived();
+      secondInitRequest.onComplete();
 
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
       expect(parse).toHaveBeenCalledExactlyOnceWith(90000);
