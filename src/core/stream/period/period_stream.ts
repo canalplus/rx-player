@@ -595,7 +595,6 @@ function createEmptyAdaptationStream(
       position,
       isEmptyStream: true,
       hasFinishedLoading,
-      neededSegments: [],
     });
   }
 }
