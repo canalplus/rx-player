@@ -125,7 +125,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * @param {Object|null} initSegment - Declare the optional initialization
    * segment that is linked to the loaded media segments.
    * A `SegmentQueue` ALWAYS loads and wait for the initialization segment to
-   * have been loaded and parsed at least once before communicating a media
+   * have been parsed at least once before communicating a media
    * segment, unless if set to `null`. That init segment's metadata might be
    * used to be able to parse media segments.
    * @param {string | undefined} reason - Human-inspectable reason behind the
@@ -655,14 +655,19 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           if (initTimescale === undefined) {
             log.warn("SF", "Init request completed without a chunk.");
           }
+
+          // Publish the timescale before `segmentRequestEnded`, so media
+          // requested from there parse with this init's metadata.
+          initSegmentInfoRef.setValue(initTimescale ?? null);
+          if (
+            contentInfo.currentCanceller.isUsed() ||
+            contentInfo.initSegmentRequest !== pendingRequest
+          ) {
+            return;
+          }
           contentInfo.initSegmentRequest = null;
           contentInfo.initSegmentLoaded = true;
           this._onSegmentRequestEnded(contentInfo, initSegment);
-
-          // TODO: If the init segment is loaded again, media loaded during
-          // `_onSegmentRequestEnded` could use the previous timescale even
-          // though this init segment came first.
-          initSegmentInfoRef.setValue(initTimescale ?? null);
         },
         onChunk: (parse): void => {
           if (isObsolete()) {
