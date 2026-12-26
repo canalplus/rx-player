@@ -249,7 +249,6 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * @param {Object} currentContentInfo
    */
   private _startOrUpdateMediaRequest(currentContentInfo: ISegmentQueueContentInfo): void {
-    const { currentMediaTask } = currentContentInfo;
     const queue = currentContentInfo.downloadQueue.getValue();
     if (queue.length === 0 || currentContentInfo.currentCanceller.isUsed()) {
       return;
@@ -262,6 +261,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     }
 
     // The media download is already finished.
+    const { currentMediaTask } = currentContentInfo;
     if (currentMediaTask !== null) {
       if (
         currentMediaTask.phase === "await-init" ||

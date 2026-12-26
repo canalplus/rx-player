@@ -109,7 +109,7 @@ export default function RepresentationStream<TSegmentDataType>(
   const initSegmentState: IInitSegmentState = {
     segment: representation.index.getInitSegment(),
     uniqueId: null,
-    requestEnded: false,
+    fullyLoaded: false,
   };
   canceller.signal.register(() => {
     // Free initialization segment if one has been declared
@@ -180,15 +180,8 @@ export default function RepresentationStream<TSegmentDataType>(
       segmentSink
         .signalSegmentComplete(objectAssign({ segment }, content))
         .catch(onFatalBufferError);
-    },
-    canceller.signal,
-  );
-  segmentQueue.addEventListener(
-    "segmentRequestEnded",
-    (segment) => {
       if (segment.isInit) {
-        initSegmentState.requestEnded = true;
-        checkStatus();
+        initSegmentState.fullyLoaded = true;
       }
     },
     canceller.signal,
@@ -253,7 +246,7 @@ export default function RepresentationStream<TSegmentDataType>(
       const nextQueue = neededSegments;
       if (
         initSegmentState.segment !== null &&
-        !initSegmentState.requestEnded &&
+        !initSegmentState.fullyLoaded &&
         (needsIndex || neededSegments.length > 0)
       ) {
         const priority =
@@ -469,6 +462,6 @@ interface IInitSegmentState {
    * `null` either when it doesn't exist or when it has not been declared yet.
    */
   uniqueId: string | null;
-  /** Whether the initialization segment's request finished. */
-  requestEnded: boolean;
+  /** Whether the initialization segment's has now been loaded. */
+  fullyLoaded: boolean;
 }
