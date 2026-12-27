@@ -27,7 +27,6 @@ import type {
   ISegmentParserParsedInitChunk,
   ISegmentParserParsedMediaChunk,
 } from "../../../transports/index.ts";
-import assert from "../../../utils/assert.ts";
 import EventEmitter from "../../../utils/event_emitter.ts";
 import objectAssign from "../../../utils/object_assign.ts";
 import SharedReference from "../../../utils/reference.ts";
@@ -455,82 +454,72 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           if (isObsolete()) {
             return;
           }
-          if (isInit) {
-            try {
-              const parsed = parse(undefined);
-              if (isObsolete()) {
-                return;
-              }
-              assert(
-                parsed.segmentType === "init",
-                "Should have loaded an init segment.",
-              );
-              parsedInitTimescale = parsed.initTimescale ?? parsedInitTimescale ?? null;
-              this.trigger("parsedSegment", objectAssign({}, parsed, { segment }));
-            } catch (error) {
-              stopQueueAndEmitError(error, "SegmentQueue init processing failure");
-            }
-            return;
-          }
           if (isEmitting) {
             log.warn("SF", "Reentrant onChunk, events may be out of order");
           }
-          // Runs synchronously if init metadata is already known.
-          initSegmentInfoRef.waitUntilDefined(
-            (initTimescale) => {
+          const parseChunk = (initTimescale?: number | null): void => {
+            if (isObsolete()) {
+              return;
+            }
+            try {
+              const parsed = parse(initTimescale ?? undefined);
               if (isObsolete()) {
                 return;
               }
-              try {
-                const parsed = parse(initTimescale ?? undefined);
-                if (isObsolete()) {
-                  return;
-                }
-                assert(parsed.segmentType === "media");
-                isEmitting = true;
-                this.trigger("parsedSegment", objectAssign({}, parsed, { segment }));
-                isEmitting = false;
-              } catch (error) {
-                stopQueueAndEmitError(error, "SegmentQueue media processing failure");
+              if (isInit && parsed.segmentType === "init") {
+                parsedInitTimescale = parsed.initTimescale ?? parsedInitTimescale ?? null;
               }
-            },
-            { clearSignal: canceller.signal },
-          );
+              isEmitting = true;
+              this.trigger("parsedSegment", { ...parsed, segment });
+              isEmitting = false;
+            } catch (error) {
+              stopQueueAndEmitError(error, `SegmentQueue processing failure`);
+            }
+          };
+
+          if (isInit) {
+            parseChunk();
+          } else {
+            // Runs synchronously if init metadata is already known.
+            initSegmentInfoRef.waitUntilDefined(parseChunk, {
+              clearSignal: canceller.signal,
+            });
+          }
         },
 
         onAllChunksReceived: (): void => {
           if (isObsolete()) {
             return;
           }
-          if (isInit) {
-            pendingRequest.fullyLoadedSegmentEmitted = true;
-            this.trigger("fullyLoadedSegment", segment);
-            return;
-          }
           if (isEmitting) {
             log.warn("SF", "Reentrant onAllChunksReceived, events may be out of order");
           }
-          // Runs synchronously if init metadata is already known.
-          initSegmentInfoRef.waitUntilDefined(
-            () => {
-              if (isObsolete()) {
-                return;
-              }
-              pendingRequest.fullyLoadedSegmentEmitted = true;
-              isEmitting = true;
-              this.trigger("fullyLoadedSegment", segment);
-              isEmitting = false;
-            },
-            { clearSignal: canceller.signal },
-          );
-        },
-
-        onComplete: (): void => {
-          if (isInit) {
-            unlinkCanceller();
+          const emitFullyLoaded = (): void => {
             if (isObsolete()) {
               return;
             }
+            pendingRequest.fullyLoadedSegmentEmitted = true;
+            isEmitting = true;
+            this.trigger("fullyLoadedSegment", segment);
+            isEmitting = false;
+          };
+
+          if (isInit) {
+            emitFullyLoaded();
+          } else {
+            // Runs synchronously if init metadata is already known.
+            initSegmentInfoRef.waitUntilDefined(emitFullyLoaded, {
+              clearSignal: canceller.signal,
+            });
+          }
+        },
+
+        onComplete: (): void => {
+          if (isObsolete()) {
+            return;
+          }
+          if (isInit) {
+            unlinkCanceller();
             isTaskFinished = true;
             if (contentInfo.initSegmentRequest !== pendingRequest) {
               return;
@@ -551,29 +540,23 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             contentInfo.initSegmentRequest = null;
             contentInfo.initSegmentLoaded = true;
             this._onSegmentRequestEnded(contentInfo, segment);
-            return;
-          }
-          if (isObsolete()) {
-            unlinkCanceller();
-            return;
-          }
-          if (contentInfo.pendingMediaRequest !== pendingRequest) {
+          } else if (contentInfo.pendingMediaRequest !== pendingRequest) {
             canceller.cancel("Obsolete media request ended");
             return;
+          } else {
+            initSegmentInfoRef.waitUntilDefined(
+              () => {
+                if (isObsolete()) {
+                  return;
+                }
+                unlinkCanceller();
+                isTaskFinished = true;
+                contentInfo.pendingMediaRequest = null;
+                this._onSegmentRequestEnded(contentInfo, segment);
+              },
+              { clearSignal: canceller.signal },
+            );
           }
-
-          initSegmentInfoRef.waitUntilDefined(
-            () => {
-              if (isObsolete()) {
-                return;
-              }
-              unlinkCanceller();
-              isTaskFinished = true;
-              contentInfo.pendingMediaRequest = null;
-              this._onSegmentRequestEnded(contentInfo, segment);
-            },
-            { clearSignal: canceller.signal },
-          );
         },
       },
       canceller.signal,
