@@ -421,6 +421,7 @@ export default defineConfig([
     "doc/generated",
     "tests/performance/current.js",
     "tests/performance/previous.js",
+    "tests/performance/control-current.js",
     "tests/worker_bundle.js",
   ]),
   {
