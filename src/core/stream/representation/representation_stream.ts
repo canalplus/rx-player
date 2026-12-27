@@ -29,10 +29,7 @@ import type { ISegment } from "../../../manifest/index.ts";
 import objectAssign from "../../../utils/object_assign.ts";
 import type { CancellationSignal } from "../../../utils/task_canceller.ts";
 import TaskCanceller, { CancellationError } from "../../../utils/task_canceller.ts";
-import type {
-  IParsedInitSegmentPayload,
-  IParsedSegmentPayload,
-} from "../../fetchers/segment/segment_queue.ts";
+import type { IParsedSegmentPayload } from "../../fetchers/segment/segment_queue.ts";
 import EncryptionDataNotifier from "./encryption_data_notifier.ts";
 import type {
   IRepresentationStreamArguments,
@@ -141,8 +138,7 @@ export default function RepresentationStream<TSegmentDataType>(
     },
     canceller.signal,
   );
-  segmentQueue.addEventListener("parsedInitSegment", onParsedChunk, canceller.signal);
-  segmentQueue.addEventListener("parsedMediaSegment", onParsedChunk, canceller.signal);
+  segmentQueue.addEventListener("parsedSegment", onParsedChunk, canceller.signal);
   segmentQueue.addEventListener("queueEnded", checkStatus, canceller.signal);
   segmentQueue.addEventListener(
     "requestRetry",
@@ -338,11 +334,7 @@ export default function RepresentationStream<TSegmentDataType>(
    * SegmentSink and emitting the right events.
    * @param {Object} evt
    */
-  function onParsedChunk(
-    evt:
-      | IParsedInitSegmentPayload<TSegmentDataType>
-      | IParsedSegmentPayload<TSegmentDataType>,
-  ): void {
+  function onParsedChunk(evt: IParsedSegmentPayload<TSegmentDataType>): void {
     drmNotifier.onNewProtectionData(evt.protectionData);
 
     if (evt.segmentType === "init") {

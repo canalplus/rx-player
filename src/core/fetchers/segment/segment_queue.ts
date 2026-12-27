@@ -466,7 +466,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                 "Should have loaded an init segment.",
               );
               parsedInitTimescale = parsed.initTimescale ?? parsedInitTimescale ?? null;
-              this.trigger("parsedInitSegment", objectAssign({}, parsed, { segment }));
+              this.trigger("parsedSegment", objectAssign({}, parsed, { segment }));
             } catch (error) {
               stopQueueAndEmitError(error, "SegmentQueue init processing failure");
             }
@@ -488,7 +488,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
                 }
                 assert(parsed.segmentType === "media");
                 isEmitting = true;
-                this.trigger("parsedMediaSegment", objectAssign({}, parsed, { segment }));
+                this.trigger("parsedSegment", objectAssign({}, parsed, { segment }));
                 isEmitting = false;
               } catch (error) {
                 stopQueueAndEmitError(error, "SegmentQueue media processing failure");
@@ -691,31 +691,17 @@ function shouldEmitQueueEnded(contentInfo: ISegmentQueueContentInfo): boolean {
  */
 export interface ISegmentQueueEvent<T> {
   /**
-   * Notify that the initialization segment has been fully loaded and parsed.
+   * Notify that an initialization segment or a media chunk has been loaded
+   * and parsed. It can now be pushed to its corresponding buffer.
    *
-   * You can now push that segment to its corresponding buffer and use its parsed
-   * metadata.
-   *
-   * Only sent if an initialization segment exists (when the `initSegment` option
-   * has been set).
-   * If the init request completes without a chunk, this event is skipped.
+   * This event can be sent multiple times for a segment divided into multiple
+   * decodable chunks.
    */
-  parsedInitSegment: IParsedInitSegmentPayload<T>;
-  /**
-   * Notify that a media chunk (decodable sub-part of a media segment) has been
-   * loaded and parsed.
-   *
-   * It can now be pushed to its corresponding buffer. Note that there might be
-   * multiple `IParsedSegmentEvent` for a single segment, if that segment is
-   * divided into multiple decodable chunks.
-   * A priority restart may repeat earlier chunks before `fullyLoadedSegment`.
-   */
-  parsedMediaSegment: IParsedSegmentPayload<T>;
+  parsedSegment: IParsedSegmentPayload<T>;
   /**
    * Notify that a media or initialization segment's data has been
-   * fully-communicated through the corresponding `parsedMediaSegment` or
-   * `parsedInitSegment` event(s). This event is sent at most once per request,
-   * after the last parsed chunk for that request.
+   * fully-communicated through the corresponding `parsedSegment` event(s).
+   * This event is sent at most once per request, after the last parsed chunk.
    *
    * Note that this event only indicates that you should now have received all
    * data from that segment. Left processing linked to its request might still
@@ -762,14 +748,11 @@ export interface ISegmentQueueEvent<T> {
   error: unknown;
 }
 
-/** Payload for a `parsedInitSegment` event. */
-export type IParsedInitSegmentPayload<T> = ISegmentParserParsedInitChunk<T> & {
-  segment: ISegment;
-};
-/** Payload for a `parsedMediaSegment` event. */
-export type IParsedSegmentPayload<T> = ISegmentParserParsedMediaChunk<T> & {
-  segment: ISegment;
-};
+/** Payload for a `parsedSegment` event. */
+export type IParsedSegmentPayload<T> = (
+  ISegmentParserParsedInitChunk<T> | ISegmentParserParsedMediaChunk<T>
+) & { segment: ISegment };
+
 /** Payload for a `requestRetry` event. */
 export interface IRequestRetryPayload {
   segment: ISegment;

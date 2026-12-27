@@ -256,7 +256,7 @@ describe("SegmentQueue", () => {
       const initSignal = getRequestSignal(0);
       const onEvent = vi.fn();
       queue.addEventListener("requestRetry", onEvent);
-      queue.addEventListener("parsedInitSegment", onEvent);
+      queue.addEventListener("parsedSegment", onEvent);
       queue.addEventListener("fullyLoadedSegment", onEvent);
       queue.addEventListener("segmentRequestEnded", onEvent);
 
@@ -313,7 +313,7 @@ describe("SegmentQueue", () => {
       captureRequestCallbacks(1).onChunk(() => makeInitChunk(1000));
       const onEvent = vi.fn();
       queue.addEventListener("requestRetry", onEvent);
-      queue.addEventListener("parsedMediaSegment", onEvent);
+      queue.addEventListener("parsedSegment", onEvent);
       queue.addEventListener("fullyLoadedSegment", onEvent);
       queue.addEventListener("segmentRequestEnded", onEvent);
       queue.addEventListener("queueEnded", onEvent);
@@ -449,7 +449,7 @@ describe("SegmentQueue", () => {
       const initSignal = getRequestSignal(0);
       const onEvent = vi.fn();
       queue.addEventListener("requestRetry", onEvent);
-      queue.addEventListener("parsedInitSegment", onEvent);
+      queue.addEventListener("parsedSegment", onEvent);
       queue.addEventListener("fullyLoadedSegment", onEvent);
       queue.addEventListener("segmentRequestEnded", onEvent);
 
@@ -506,7 +506,7 @@ describe("SegmentQueue", () => {
       captureRequestCallbacks(1).onChunk(() => makeInitChunk(1000));
       const onEvent = vi.fn();
       queue.addEventListener("requestRetry", onEvent);
-      queue.addEventListener("parsedMediaSegment", onEvent);
+      queue.addEventListener("parsedSegment", onEvent);
       queue.addEventListener("fullyLoadedSegment", onEvent);
       queue.addEventListener("segmentRequestEnded", onEvent);
       queue.addEventListener("queueEnded", onEvent);
@@ -648,8 +648,10 @@ describe("SegmentQueue", () => {
       );
       const segA = makeMediaSegment("A");
       const requested: Record<string, unknown> = {};
-      queue.addEventListener("parsedMediaSegment", () => {
-        requested.parsed = queue.getRequestedMediaSegment();
+      queue.addEventListener("parsedSegment", ({ segmentType }) => {
+        if (segmentType === "media") {
+          requested.parsed = queue.getRequestedMediaSegment();
+        }
       });
       queue.addEventListener("fullyLoadedSegment", () => {
         requested.fullyLoaded = queue.getRequestedMediaSegment();
@@ -680,7 +682,11 @@ describe("SegmentQueue", () => {
       const segA = makeMediaSegment("A");
       const parsed = vi.fn();
       const ended = vi.fn();
-      queue.addEventListener("parsedMediaSegment", parsed);
+      queue.addEventListener("parsedSegment", (event) => {
+        if (event.segmentType === "media") {
+          parsed(event);
+        }
+      });
       queue.addEventListener("segmentRequestEnded", ended);
       downloadQueue.setValue([{ segment: segA, priority: 1 }]);
       const media = captureRequestCallbacks(0);
@@ -935,12 +941,12 @@ describe("SegmentQueue", () => {
       expect(fullyLoadedHandler).toHaveBeenCalledWith(seg);
     });
 
-    it("emits parsedMediaSegment when a chunk is received (no init segment)", () => {
+    it("emits parsedSegment for a media chunk without an init segment", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const downloadQueue = queue.resetForContent(makeContent(), null, undefined);
 
       const parsedHandler = vi.fn();
-      queue.addEventListener("parsedMediaSegment", parsedHandler);
+      queue.addEventListener("parsedSegment", parsedHandler);
 
       const seg = makeMediaSegment("s1");
       downloadQueue.setValue([{ segment: seg, priority: 1 }]);
@@ -1169,7 +1175,7 @@ describe("SegmentQueue", () => {
       const empty = vi.fn();
       const parsed = vi.fn();
       queue.addEventListener("queueEnded", empty);
-      queue.addEventListener("parsedMediaSegment", parsed);
+      queue.addEventListener("parsedSegment", parsed);
       wanted.setValue([{ segment: makeMediaSegment("media"), priority: 1 }]);
       const media = captureRequestCallbacks(0);
       media.onChunk(() => makeMediaChunk());
@@ -1357,7 +1363,11 @@ describe("SegmentQueue", () => {
       const ended: string[] = [];
       queue.addEventListener("segmentRequestEnded", (segment) => ended.push(segment.id));
       const parsed = vi.fn();
-      queue.addEventListener("parsedMediaSegment", ({ segment }) => parsed(segment.id));
+      queue.addEventListener("parsedSegment", ({ segmentType, segment }) => {
+        if (segmentType === "media") {
+          parsed(segment.id);
+        }
+      });
 
       wanted.setValue([{ segment: makeMediaSegment("A"), priority: 1 }]);
       const segmentACallbacks = captureRequestCallbacks(0);
@@ -1418,8 +1428,10 @@ describe("SegmentQueue", () => {
       const b = { segment: makeMediaSegment("B"), priority: 1 };
       const completed = vi.fn();
       queue.addEventListener("fullyLoadedSegment", completed);
-      queue.addEventListener("parsedMediaSegment", () => {
-        wanted.setValue([b]);
+      queue.addEventListener("parsedSegment", ({ segmentType }) => {
+        if (segmentType === "media") {
+          wanted.setValue([b]);
+        }
       });
       wanted.setValue([a]);
       const media = captureRequestCallbacks(0);
@@ -1473,12 +1485,12 @@ describe("SegmentQueue", () => {
       expect(queue.getRequestedMediaSegment()).toBeNull();
     });
 
-    it("emits parsedInitSegment event when init chunk arrives", () => {
+    it("emits parsedSegment when an init chunk arrives", () => {
       const queue = new SegmentQueue<unknown>(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
       const parsedInitHandler = vi.fn();
-      queue.addEventListener("parsedInitSegment", parsedInitHandler);
+      queue.addEventListener("parsedSegment", parsedInitHandler);
       wanted.setValue([{ segment: init, priority: 0 }]);
 
       captureRequestCallbacks().onChunk(() => makeInitChunk(90000));
@@ -1698,7 +1710,7 @@ describe("SegmentQueue", () => {
       expect(queue.getRequestedInitSegment()).toBe(init);
     });
 
-    it("delivers init to all listeners before media requested from a parsedInitSegment listener", () => {
+    it("delivers init to all parsedSegment listeners before media requested from an init event", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
@@ -1706,13 +1718,16 @@ describe("SegmentQueue", () => {
       const media = makeMediaSegment("media");
       const events: string[] = [];
       const parseMedia = vi.fn(() => makeMediaChunk());
-      queue.addEventListener("parsedInitSegment", ({ segment }) => {
-        expect(segment).toBe(init);
-        wanted.setValue([{ segment: media, priority: 1 }]);
-        captureRequestCallbacks(1).onChunk(parseMedia);
+      queue.addEventListener("parsedSegment", ({ segmentType, segment }) => {
+        if (segmentType === "init") {
+          expect(segment).toBe(init);
+          wanted.setValue([{ segment: media, priority: 1 }]);
+          captureRequestCallbacks(1).onChunk(parseMedia);
+        }
       });
-      queue.addEventListener("parsedInitSegment", () => events.push("init"));
-      queue.addEventListener("parsedMediaSegment", () => events.push("media"));
+      queue.addEventListener("parsedSegment", ({ segmentType }) => {
+        events.push(segmentType);
+      });
 
       wanted.setValue([initEntry]);
       completeInit(0);
@@ -1772,7 +1787,7 @@ describe("SegmentQueue", () => {
       const parsed = vi.fn();
       const requestAgain = vi.fn().mockImplementationOnce(() => wanted.setValue([entry]));
       queue.addEventListener("segmentRequestEnded", requestAgain);
-      queue.addEventListener("parsedInitSegment", parsed);
+      queue.addEventListener("parsedSegment", parsed);
       queue.addEventListener("queueEnded", ended);
       interruptedRef.setValue(true);
       wanted.setValue([entry]);
@@ -1804,7 +1819,11 @@ describe("SegmentQueue", () => {
       const entry = { segment: init, priority: 2 };
       const media = { segment: makeMediaSegment("A"), priority: 1 };
       const parsed = vi.fn();
-      queue.addEventListener("parsedMediaSegment", parsed);
+      queue.addEventListener("parsedSegment", (event) => {
+        if (event.segmentType === "media") {
+          parsed(event);
+        }
+      });
       wanted.setValue([media]);
       completeInit(1);
       const cancelled = captureRequestCallbacks(0);
@@ -2213,8 +2232,10 @@ describe("SegmentQueue", () => {
         undefined,
       );
 
-      const parsedMediaHandler = vi.fn();
-      queue.addEventListener("parsedMediaSegment", parsedMediaHandler);
+      const parsedTypes: string[] = [];
+      queue.addEventListener("parsedSegment", ({ segmentType }) => {
+        parsedTypes.push(segmentType);
+      });
 
       const mediaSeg = makeMediaSegment("media-1");
 
@@ -2234,11 +2255,11 @@ describe("SegmentQueue", () => {
       initCbs.onChunk(() => makeInitChunk());
       initCbs.onAllChunksReceived();
       expect(parse).not.toHaveBeenCalled();
-      expect(parsedMediaHandler).not.toHaveBeenCalled();
+      expect(parsedTypes).toEqual(["init", "init", "init"]);
 
       initCbs.onComplete();
       expect(parse).toHaveBeenCalledExactlyOnceWith(90000);
-      expect(parsedMediaHandler).toHaveBeenCalledTimes(1);
+      expect(parsedTypes).toEqual(["init", "init", "init", "media"]);
     });
 
     it("uses the new timescale to parse media requested when the second init request ends", () => {
@@ -2281,11 +2302,13 @@ describe("SegmentQueue", () => {
       const ended = vi.fn();
       queue.addEventListener("fullyLoadedSegment", fullyLoaded);
       queue.addEventListener("segmentRequestEnded", ended);
-      queue.addEventListener("parsedMediaSegment", () => {
-        wanted.setValue([
-          { segment: init, priority: 1 },
-          { segment: media, priority: 1 },
-        ]);
+      queue.addEventListener("parsedSegment", ({ segmentType }) => {
+        if (segmentType === "media") {
+          wanted.setValue([
+            { segment: init, priority: 1 },
+            { segment: media, priority: 1 },
+          ]);
+        }
       });
 
       wanted.setValue([
@@ -2390,7 +2413,7 @@ describe("SegmentQueue", () => {
     const onParsedInit = vi.fn();
     const onFullyLoaded = vi.fn();
     queue.addEventListener("error", onError);
-    queue.addEventListener("parsedInitSegment", onParsedInit);
+    queue.addEventListener("parsedSegment", onParsedInit);
     queue.addEventListener("fullyLoadedSegment", onFullyLoaded);
     downloadQueue.setValue([{ segment: makeInitSegment("init"), priority: 0 }]);
 
@@ -2418,7 +2441,7 @@ describe("SegmentQueue", () => {
     const onParsed = vi.fn();
     const parse = vi.fn(() => {
       queue.resetForContent(makeContent(), null, undefined);
-      queue.addEventListener("parsedInitSegment", onParsed);
+      queue.addEventListener("parsedSegment", onParsed);
       return makeInitChunk(90000);
     });
     captureRequestCallbacks(0).onChunk(parse);
@@ -2435,7 +2458,7 @@ describe("SegmentQueue", () => {
     const onParsed = vi.fn();
     const parse = vi.fn(() => {
       queue.resetForContent(makeContent(), null, undefined);
-      queue.addEventListener("parsedMediaSegment", onParsed);
+      queue.addEventListener("parsedSegment", onParsed);
       return makeMediaChunk();
     });
     captureRequestCallbacks(0).onChunk(parse);
@@ -2456,7 +2479,7 @@ describe("SegmentQueue", () => {
     const onParsed = vi.fn();
     const parse = vi.fn(() => {
       queue.resetForContent(makeContent(), null, undefined);
-      queue.addEventListener("parsedMediaSegment", onParsed);
+      queue.addEventListener("parsedSegment", onParsed);
       return makeMediaChunk();
     });
     const callbacks = captureRequestCallbacks(0);
@@ -2514,7 +2537,7 @@ describe("SegmentQueue", () => {
     const onError = vi.fn();
     const replacement = makeMediaSegment("replacement");
     queue.addEventListener("error", onError);
-    queue.addEventListener("parsedInitSegment", () => {
+    queue.addEventListener("parsedSegment", () => {
       const nextQueue = queue.resetForContent(makeContent(), null, undefined);
       nextQueue.setValue([{ segment: replacement, priority: 1 }]);
       throw new Error("Processing failed after cancellation");
