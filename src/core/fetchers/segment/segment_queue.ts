@@ -131,16 +131,14 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * @param {string | undefined} reason - Human-inspectable reason behind the
    * reset. Used for debugging matters, especially for debug log
    * inspection.
-   * @returns {Object} - Indicate every wanted media segments, in order.
+   * @returns {Object} - List the wanted segments in order, both init and media.
+   * For init segments, only the configured `initSegment` should be pushed,
+   * others will be ignored.
    *
-   * Listed init segment entries will be considered invalid and filtered out,
-   * the only exception being the configured init segment if it is the first
-   * entry. In that case we will load it with that priority.
-   *
-   * This is optional: if media is already needed but the init segment has never
-   * yet been loaded through the given queue, the init will be loaded and
-   * communicated first anyway with the same priority as the initial media
-   * segment.
+   * If a media segment comes first and the configured init has never yet been
+   * loaded on that queue, we'll load the init with that media segment's priority
+   * and ensure it is delivered before parsing and communicating the first media
+   * segment wanted.
    *
    * Always update this array through `setValue`: modifying it in place is not
    * supported.
@@ -203,9 +201,13 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           return;
         }
 
-        // Defensive check, we only want the announced init segment and we want
-        // it at the start of the queue
-        removeUnneededInitSegments(queue, currentContentInfo.initSegment);
+        for (let i = queue.length - 1; i >= 0; i--) {
+          const { segment } = queue[i];
+          if (segment.isInit && segment.id !== initSegment?.id) {
+            queue.splice(i, 1);
+            log.error("SF", "Ignoring wrong init segment in SegmentQueue");
+          }
+        }
 
         this._handleQueueUpdate(currentContentInfo);
       },
@@ -287,13 +289,13 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     const { pendingMediaRequest } = contentInfo;
     const newWantedMedia = getMediaSegmentsToRequest(contentInfo);
     if (newWantedMedia !== null) {
-      const [nextMedia, followingMedia] = newWantedMedia;
+      const [nextMedia, followingSegment] = newWantedMedia;
       if (pendingMediaRequest === null || pendingMediaRequest.canceller.isUsed()) {
         if (this._isMediaSegmentQueueInterrupted.getValue()) {
           log.debug("SF", "Segment fetching postponed due to interruption.");
         } else {
           log.debug("SF", "Starting media segment queue.", { type });
-          this._startSegmentRequest(contentInfo, nextMedia, followingMedia?.segment);
+          this._startSegmentRequest(contentInfo, nextMedia, followingSegment?.segment);
         }
       } else if (
         pendingMediaRequest.segment.id === nextMedia.segment.id &&
@@ -338,7 +340,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * metadata is known.
    * @param {Object} contentInfo
    * @param {Object} startingSegment - Segment to request and its priority.
-   * @param {Object | undefined} nextSegment - Following media segment, if any,
+   * @param {Object | undefined} nextSegment - Following segment, if any,
    * hint to the segment fetcher.
    */
   private _startSegmentRequest(
@@ -607,7 +609,7 @@ function getInitSegmentToRequest(
 /**
  * Interpret from the queue if there's a media segment that currently needs to
  * be requested (regardless of whether it already is being requested).
- * Returns it and its priority, along with the following segment if any.
+ * Returns it and its priority, along with the following queue entry if any.
  * @param {Object} contentInfo
  * @returns {Array|null}
  */
@@ -623,42 +625,15 @@ function getMediaSegmentsToRequest(
     return [queue[0], queue[1]];
   }
 
-  if (!contentInfo.initSegmentLoaded && queue.length > 1) {
+  if (
+    !contentInfo.initSegmentLoaded &&
+    queue.length >= 2 &&
+    queue[1].segment.isInit === false
+  ) {
     // Media can load in parallel with the first init.
     return [queue[1], queue[2]];
   }
   return null;
-}
-
-/**
- * Re-check the invariants linked to init segments that the SegmentQueue expect
- * on the queue:
- * - The init segment should be only in first position
- * - The init segment should be only the one configured
- *
- * If any is not respected, clean-up in place the queue and log the invariant
- * violation.
- * @param {Array.<Object>} queue - The whole downloading queue
- * @param {Object} initSegment - The init segment associated with the content
- * we're loading.
- */
-function removeUnneededInitSegments(
-  queue: IQueuedSegment[],
-  initSegment: ISegment | null,
-): void {
-  for (let i = queue.length - 1; i >= 0; i--) {
-    const { segment } = queue[i];
-    if (!segment.isInit) {
-      continue;
-    }
-    if (segment.id !== initSegment?.id) {
-      queue.splice(i, 1);
-      log.error("SF", "Ignoring wrong init segment in SegmentQueue");
-    } else if (i !== 0) {
-      queue.splice(i, 1);
-      log.error("SF", "Ignoring init segment after the first queue entry");
-    }
-  }
 }
 
 /**
