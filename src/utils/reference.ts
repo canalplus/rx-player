@@ -231,50 +231,6 @@ class SharedReference<T> {
   }
 
   /**
-   * Variant of `onUpdate` which will only call the callback once, once the
-   * value inside the reference is different from `undefined`.
-   * The callback is called synchronously if the value already isn't set to
-   * `undefined`.
-   *
-   * This method can be used as a lighter weight alternative to `onUpdate` when
-   * just waiting that the stored value becomes defined.
-   * As such, it is an explicit equivalent to something like:
-   * ```js
-   * myReference.onUpdate((newVal, stopListening) => {
-   *  if (newVal !== undefined) {
-   *    stopListening();
-   *
-   *    // ... do the logic
-   *  }
-   * }, { emitCurrentValue: true });
-   * ```
-   * @param {Function} cb - Callback to be called each time the reference is
-   * updated. Takes the new value in argument.
-   * @param {Object} params
-   * @param {Object} params.clearSignal - Allows to provide a
-   * CancellationSignal which will unregister the callback when it emits.
-   */
-  public waitUntilDefined(
-    cb: (val: Exclude<T, undefined>) => void,
-    params: { clearSignal: CancellationSignal },
-  ): void {
-    if (this._value !== undefined) {
-      // Fast path: avoid registering a listener only to remove it right away.
-      cb(this._value as Exclude<T, undefined>);
-      return;
-    }
-    this.onUpdate(
-      (val: T, stopListening) => {
-        if (val !== undefined) {
-          stopListening();
-          cb(this._value as Exclude<T, undefined>);
-        }
-      },
-      { clearSignal: params.clearSignal, emitCurrentValue: true },
-    );
-  }
-
-  /**
    * Allows to register a callback for when the Shared Reference is "finished".
    *
    * This function is mostly there for implementing operators on the shared
@@ -370,7 +326,7 @@ class SharedReference<T> {
  */
 export type IReadOnlySharedReference<T> = Pick<
   SharedReference<T>,
-  "getValue" | "onUpdate" | "waitUntilDefined" | "_onFinished"
+  "getValue" | "onUpdate" | "_onFinished"
 >;
 
 /**

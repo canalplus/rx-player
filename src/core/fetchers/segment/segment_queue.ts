@@ -625,11 +625,7 @@ function getMediaSegmentsToRequest(
     return [queue[0], queue[1]];
   }
 
-  if (
-    !contentInfo.initSegmentLoaded &&
-    queue.length >= 2 &&
-    queue[1].segment.isInit === false
-  ) {
+  if (!contentInfo.initSegmentLoaded && queue.length >= 2 && !queue[1].segment.isInit) {
     // Media can load in parallel with the first init.
     return [queue[1], queue[2]];
   }
