@@ -52,6 +52,7 @@ import type {
 import type { IThumbnailResponse, ITransportOptions } from "../../transports/index.ts";
 import arrayFind from "../../utils/array_find.ts";
 import assert, { assertUnreachable } from "../../utils/assert.ts";
+import DeferredValue from "../../utils/deferred_value.ts";
 import idGenerator from "../../utils/id_generator.ts";
 import isNullOrUndefined from "../../utils/is_null_or_undefined.ts";
 import type { IAcceptedLogValue } from "../../utils/logger.ts";
@@ -91,18 +92,12 @@ export default class MediaSourceContentInitializer extends ContentInitializer {
   private _settings: IInitializeArguments;
 
   /**
-   * The Core may be sending messages as soon as we're preparing the content but
-   * the `MediaSourceContentInitializer` is only able to handle all of them only
-   * once `start`ed.
+   * Messages received from the Core while preparing the content have to
+   * wait for `start` to provide the callback handling them.
    *
-   * As such `_queuedCoreMessages` is set to an Array  when `prepare` has been
-   * called but not `start` yet, and contains all core messages that have to
-   * be processed when `start` is called.
-   *
-   * It is set to `null` when there's no need to rely on that queue (either not
-   * yet `prepare`d or already `start`ed).
+   * Set to `null` once that callback listens to the Core directly.
    */
-  private _queuedCoreMessages: ICoreMessage[] | null;
+  private _coreMessageHandler: DeferredValue<(msgData: ICoreMessage) => void> | null;
 
   /**
    * Information relative to the current loaded content.
@@ -167,7 +162,7 @@ export default class MediaSourceContentInitializer extends ContentInitializer {
       pendingSinkMetrics: new Map(),
       pendingThumbnailFetching: new Map(),
     };
-    this._queuedCoreMessages = null;
+    this._coreMessageHandler = new DeferredValue();
   }
 
   /**
@@ -229,7 +224,6 @@ export default class MediaSourceContentInitializer extends ContentInitializer {
     if (this._initCanceller.isUsed()) {
       return;
     }
-    this._queuedCoreMessages = [];
     log.debug("Init", "addEventListener prepare buffering core messages");
     const onmessage = (msgData: ICoreMessage): void => {
       if (msgData.type !== CoreMessageType.LogMessage) {
@@ -263,9 +257,9 @@ export default class MediaSourceContentInitializer extends ContentInitializer {
           break;
         }
         default:
-          if (this._queuedCoreMessages !== null) {
-            this._queuedCoreMessages.push(msgData);
-          }
+          this._coreMessageHandler?.whenAvailable((handleMessage) => {
+            handleMessage(msgData);
+          }, this._initCanceller.signal);
           break;
       }
     };
@@ -1318,15 +1312,25 @@ export default class MediaSourceContentInitializer extends ContentInitializer {
     };
 
     log.debug("Init", "addEventListener for core message");
-    if (this._queuedCoreMessages !== null) {
-      const bufferedMessages = this._queuedCoreMessages.slice();
-      log.debug("Init", "Processing buffered messages", {
-        ammount: bufferedMessages.length,
+    if (this._coreMessageHandler !== null) {
+      // DeferredValue catches callback errors. Stop at the first one and
+      // propagate it to the caller of `start`.
+      let failure: { error: unknown } | undefined;
+      const release = this._coreMessageHandler.setAndHold((message) => {
+        if (failure !== undefined) {
+          return;
+        }
+        try {
+          onmessage(message);
+        } catch (error) {
+          failure = { error };
+        }
       });
-      for (const message of bufferedMessages) {
-        onmessage(message);
+      release();
+      this._coreMessageHandler = null;
+      if (failure !== undefined) {
+        throw failure.error;
       }
-      this._queuedCoreMessages = null;
     }
     this._settings.coreInterface.addMessageListener(onmessage);
     this._initCanceller.signal.register(() => {

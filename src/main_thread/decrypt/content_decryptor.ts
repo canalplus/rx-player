@@ -29,6 +29,7 @@ import type { IKeySystemOption, IPlayerError } from "../../public_types.ts";
 import areArraysOfNumbersEqual from "../../utils/are_arrays_of_numbers_equal.ts";
 import arrayFind from "../../utils/array_find.ts";
 import arrayIncludes from "../../utils/array_includes.ts";
+import DeferredValue from "../../utils/deferred_value.ts";
 import EventEmitter from "../../utils/event_emitter.ts";
 import isNullOrUndefined from "../../utils/is_null_or_undefined.ts";
 import { objectValues } from "../../utils/object_values.ts";
@@ -126,14 +127,15 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
   private _canceller: TaskCanceller;
 
   /**
-   * This queue stores initialization data which hasn't been processed yet,
-   * probably because the "queue is locked" for now. (@see _stateData private
-   * property).
+   * MediaKeys information needed to process initialization data.
+   * It first becomes available once the MediaKeys are attached and the
+   * server certificate, if any, has been set.
    *
-   * For example, this queue stores initialization data communicated while
-   * initializing so it can be processed when the initialization is done.
+   * Processing initialization data may in turn hold that value, for example
+   * while creating a new MediaKeySession.
+   * Set to `null` once the ContentDecryptor is stopped.
    */
-  private _initDataQueue: IProtectionData[];
+  private _mediaKeysData: DeferredValue<IAttachedMediaKeysData> | null;
 
   /**
    * Store the list of supported codecs with the current key system configuration.
@@ -167,11 +169,10 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
     const canceller = new TaskCanceller("ContentDecryptor");
     this._currentSessions = [];
     this._canceller = canceller;
-    this._initDataQueue = [];
+    this._mediaKeysData = new DeferredValue<IAttachedMediaKeysData>();
     this._stateData = {
       state: ContentDecryptorState.Initializing,
       isMediaKeysAttached: MediaKeyAttachmentStatus.NotAttached,
-      isInitDataQueueLocked: true,
       data: null,
     };
     this._supportedCodecWhenEncrypted = [];
@@ -216,7 +217,6 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
           log.debug("DRM", "Waiting for attachment.");
           this._stateData = {
             state: ContentDecryptorState.WaitingForAttachment,
-            isInitDataQueueLocked: true,
             isMediaKeysAttached: MediaKeyAttachmentStatus.NotAttached,
             data: { mediaKeysInfo, mediaElement },
           };
@@ -269,7 +269,6 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
       log.debug("DRM", "disabling MediaKeys attachment lock. Ready for content");
       this._stateData = {
         state: ContentDecryptorState.ReadyForContent,
-        isInitDataQueueLocked: true,
         isMediaKeysAttached: MediaKeyAttachmentStatus.Pending,
         data: { mediaKeysInfo, mediaElement },
       };
@@ -298,8 +297,6 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
           // We might be stopped since then
           return;
         }
-        this._stateData.isMediaKeysAttached = MediaKeyAttachmentStatus.Attached;
-
         const { serverCertificate } = options;
         if (!isNullOrUndefined(serverCertificate)) {
           const resSsc = await setServerCertificate(
@@ -317,24 +314,22 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
           }
         }
 
-        if (this._isStopped()) {
+        if (this._mediaKeysData === null) {
           // We might be stopped since then
           return;
         }
 
+        const releaseMediaKeys = this._mediaKeysData.setAndHold(mediaKeysInfo);
         const prevState = this._stateData.state;
         this._stateData = {
           state: ContentDecryptorState.ReadyForContent,
           isMediaKeysAttached: MediaKeyAttachmentStatus.Attached,
-          isInitDataQueueLocked: false,
-          data: { mediaKeysData: mediaKeysInfo },
+          data: { mediaKeysData: mediaKeysInfo, releaseMediaKeys },
         };
         if (prevState !== ContentDecryptorState.ReadyForContent) {
           this.trigger("stateChange", ContentDecryptorState.ReadyForContent);
         }
-        if (!this._isStopped()) {
-          this._processCurrentInitDataQueue();
-        }
+        releaseMediaKeys();
       })
 
       .catch((err) => {
@@ -354,10 +349,10 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
    */
   public dispose(reason: string | undefined) {
     this.removeEventListener();
+    this._mediaKeysData = null;
     this._stateData = {
       state: ContentDecryptorState.Disposed,
       isMediaKeysAttached: undefined,
-      isInitDataQueueLocked: undefined,
       data: null,
     };
     this._canceller.cancel(reason ?? "ContentDecryptor dispose");
@@ -402,24 +397,21 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
    * @param {Object} initializationData
    */
   public onInitializationData(initializationData: IProtectionData): void {
-    if (this._stateData.isInitDataQueueLocked !== false) {
-      if (this._isStopped()) {
-        throw new Error("ContentDecryptor either disposed or stopped.");
-      }
-      this._initDataQueue.push(initializationData);
-      return;
+    if (this._mediaKeysData === null) {
+      throw new Error("ContentDecryptor either disposed or stopped.");
     }
 
-    const { mediaKeysData } = this._stateData.data;
-    const processedInitializationData = {
-      ...initializationData,
-      values: new InitDataValuesContainer(initializationData.values),
-    };
-    this._processInitializationData(processedInitializationData, mediaKeysData).catch(
-      (err) => {
-        this._onFatalError(err);
-      },
-    );
+    this._mediaKeysData.whenAvailable((mediaKeysData) => {
+      const processedInitializationData = {
+        ...initializationData,
+        values: new InitDataValuesContainer(initializationData.values),
+      };
+      this._processInitializationData(processedInitializationData, mediaKeysData).catch(
+        (err) => {
+          this._onFatalError(err);
+        },
+      );
+    }, this._canceller.signal);
   }
 
   /**
@@ -946,11 +938,10 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
     const formattedErr =
       err instanceof Error ? err : new OtherError("NONE", "Unknown decryption error");
     this.error = formattedErr;
-    this._initDataQueue.length = 0;
+    this._mediaKeysData = null;
     this._stateData = {
       state: ContentDecryptorState.Error,
       isMediaKeysAttached: undefined,
-      isInitDataQueueLocked: undefined,
       data: null,
     };
     this._canceller.cancel("ContentDecryptor err");
@@ -975,44 +966,28 @@ export default class ContentDecryptor extends EventEmitter<IContentDecryptorEven
   }
 
   /**
-   * Start processing the next initialization data of the `_initDataQueue` if it
-   * isn't lock.
-   */
-  private _processCurrentInitDataQueue(): void {
-    while (this._stateData.isInitDataQueueLocked === false) {
-      const initData = this._initDataQueue.shift();
-      if (initData === undefined) {
-        return;
-      }
-      this.onInitializationData(initData);
-    }
-  }
-
-  /**
-   * Lock new initialization data (from the `_initDataQueue`) from being
-   * processed until `_unlockInitDataQueue` is called.
-   *
-   * You may want to call this method when performing operations which may have
-   * an impact on the handling of other initialization data.
+   * Prevent new initialization data from being processed until
+   * `_unlockInitDataQueue` is called.
    */
   private _lockInitDataQueue(): void {
-    if (this._stateData.isInitDataQueueLocked === false) {
-      this._stateData.isInitDataQueueLocked = true;
+    if (
+      this._mediaKeysData !== null &&
+      this._stateData.isMediaKeysAttached === MediaKeyAttachmentStatus.Attached
+    ) {
+      const { data } = this._stateData;
+      data.releaseMediaKeys = this._mediaKeysData.setAndHold(data.mediaKeysData);
     }
   }
 
   /**
-   * Unlock `_initDataQueue` and start processing the first element.
-   *
-   * Should have no effect if the `_initDataQueue` was not locked.
+   * Resume processing initialization data, if it was paused.
    */
   private _unlockInitDataQueue(): void {
     if (this._stateData.isMediaKeysAttached !== MediaKeyAttachmentStatus.Attached) {
       log.error("DRM", "Trying to unlock in the wrong state");
       return;
     }
-    this._stateData.isInitDataQueueLocked = false;
-    this._processCurrentInitDataQueue();
+    this._stateData.data.releaseMediaKeys();
   }
 }
 
@@ -1275,20 +1250,11 @@ type IContentDecryptorStateData =
 /** Skeleton that all variants of `IContentDecryptorStateData` use. */
 interface IContentDecryptorStateBase<
   TStateName extends ContentDecryptorState,
-  TIsQueueLocked extends boolean | undefined,
   TIsMediaKeyAttached extends MediaKeyAttachmentStatus | undefined,
   TData,
 > {
   /** Identify the ContentDecryptor's state. */
   state: TStateName;
-  /**
-   * If `true`, the `ContentDecryptor` will wait before processing
-   * newly-received initialization data.
-   * If `false`, it will process them right away.
-   * Set to undefined when it won't ever process them like for example in a
-   * disposed or errored state.
-   */
-  isInitDataQueueLocked: TIsQueueLocked;
   /**
    * If `true`, the `MediaKeys` instance has been attached to the HTMLMediaElement.
    * If `false`, it hasn't happened yet.
@@ -1309,7 +1275,6 @@ const enum MediaKeyAttachmentStatus {
 /** ContentDecryptor's internal data when in the `Initializing` state. */
 type IInitializingStateData = IContentDecryptorStateBase<
   ContentDecryptorState.Initializing,
-  true, // isInitDataQueueLocked
   MediaKeyAttachmentStatus.NotAttached, // isMediaKeysAttached
   null // data
 >;
@@ -1317,7 +1282,6 @@ type IInitializingStateData = IContentDecryptorStateBase<
 /** ContentDecryptor's internal data when in the `WaitingForAttachment` state. */
 type IWaitingForAttachmentStateData = IContentDecryptorStateBase<
   ContentDecryptorState.WaitingForAttachment,
-  true, // isInitDataQueueLocked
   MediaKeyAttachmentStatus.NotAttached, // isMediaKeysAttached
   // data
   { mediaKeysInfo: IMediaKeysInfos; mediaElement: IMediaElement }
@@ -1329,7 +1293,6 @@ type IWaitingForAttachmentStateData = IContentDecryptorStateBase<
  */
 type IReadyForContentStateDataUnattached = IContentDecryptorStateBase<
   ContentDecryptorState.ReadyForContent,
-  true, // isInitDataQueueLocked
   MediaKeyAttachmentStatus.NotAttached | MediaKeyAttachmentStatus.Pending, // isMediaKeysAttached
   { mediaKeysInfo: IMediaKeysInfos; mediaElement: IMediaElement } // data
 >;
@@ -1340,24 +1303,18 @@ type IReadyForContentStateDataUnattached = IContentDecryptorStateBase<
  */
 type IReadyForContentStateDataAttached = IContentDecryptorStateBase<
   ContentDecryptorState.ReadyForContent,
-  boolean, // isInitDataQueueLocked
   MediaKeyAttachmentStatus.Attached, // isMediaKeysAttached
   {
-    /**
-     * MediaKeys-related information linked to this instance of the
-     * `ContentDecryptor`.
-     * Set to `null` until it is known.
-     * Should be always set when the `ContentDecryptor` has reached the
-     * Initialized state (@see ContentDecryptorState).
-     */
+    /** Information on the MediaKeys attached to the media element. */
     mediaKeysData: IAttachedMediaKeysData;
+    /** Allows any session to resume processing initialization data. */
+    releaseMediaKeys: () => void;
   }
 >;
 
 /** ContentDecryptor's internal data when in the `Disposed` state. */
 type IDisposeStateData = IContentDecryptorStateBase<
   ContentDecryptorState.Disposed,
-  undefined, // isInitDataQueueLocked
   undefined, // isMediaKeysAttached
   null // data
 >;
@@ -1365,7 +1322,6 @@ type IDisposeStateData = IContentDecryptorStateBase<
 /** ContentDecryptor's internal data when in the `Error` state. */
 type IErrorStateData = IContentDecryptorStateBase<
   ContentDecryptorState.Error,
-  undefined, // isInitDataQueueLocked
   undefined, // isMediaKeysAttached
   null // data
 >;
