@@ -1906,7 +1906,7 @@ describe("SegmentQueue", () => {
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
     });
 
-    it("lets the second init request finish if init is removed from the queue after fullyLoadedSegment", () => {
+    it("starts media from fullyLoadedSegment but waits for the second init to end before parsing", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
@@ -1916,16 +1916,43 @@ describe("SegmentQueue", () => {
       completeInit(0);
 
       wanted.setValue([entry, media]);
+      const parse = vi.fn(() => makeMediaChunk());
+      const events: string[] = [];
+      queue.addEventListener("parsedSegment", ({ segment }) => {
+        events.push(`${segment.id} parsed`);
+      });
+      queue.addEventListener("fullyLoadedSegment", (segment) => {
+        events.push(`${segment.id} loaded`);
+        if (segment === init) {
+          wanted.setValue([media]);
+          const callbacks = captureRequestCallbacks(2);
+          callbacks.onChunk(parse);
+          callbacks.onAllChunksReceived();
+          callbacks.onComplete();
+        }
+      });
+      queue.addEventListener("segmentRequestEnded", (segment) => {
+        events.push(`${segment.id} ended`);
+      });
       const secondInitRequest = captureRequestCallbacks(1);
-      secondInitRequest.onChunk(() => makeInitChunk(48000));
+      secondInitRequest.onChunk(() => makeInitChunk(90000));
       secondInitRequest.onAllChunksReceived();
-      wanted.setValue([media]);
-      expect(mockCreateRequest.mock.calls[1][3].isCancelled()).toBe(false);
+      expect(getRequestSignal(1).isCancelled()).toBe(false);
       expect(queue.getRequestedInitSegment()).toBe(init);
-      expect(mockCreateRequest).toHaveBeenCalledTimes(2);
-
-      secondInitRequest.onComplete();
       expect(queue.getRequestedMediaSegment()).toBe(media.segment);
+      expect(parse).not.toHaveBeenCalled();
+
+      expect(events).toEqual(["init parsed", "init loaded"]);
+      secondInitRequest.onComplete();
+      expect(events).toEqual([
+        "init parsed",
+        "init loaded",
+        "init ended",
+        "A parsed",
+        "A loaded",
+        "A ended",
+      ]);
+      expect(parse).toHaveBeenCalledExactlyOnceWith(90000);
       expect(mockCreateRequest).toHaveBeenCalledTimes(3);
     });
 

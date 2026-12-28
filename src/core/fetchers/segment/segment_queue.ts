@@ -29,6 +29,7 @@ import type {
 } from "../../../transports/index.ts";
 import DeferredValue from "../../../utils/deferred_value.ts";
 import EventEmitter from "../../../utils/event_emitter.ts";
+import noop from "../../../utils/noop.ts";
 import objectAssign from "../../../utils/object_assign.ts";
 import SharedReference from "../../../utils/reference.ts";
 import TaskCanceller from "../../../utils/task_canceller.ts";
@@ -292,15 +293,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     if (newWantedMedia !== null) {
       const [nextMedia, followingMedia] = newWantedMedia;
       if (pendingMediaRequest === null || pendingMediaRequest.canceller.isUsed()) {
-        if (
-          contentInfo.initSegmentRequest !== null &&
-          contentInfo.initSegmentRequest.fullyLoadedSegmentEmitted
-        ) {
-          // This is a special case when the previous init segment just finished
-          // loading. We will be able to rely on its metadata so just postpone the
-          // media request until completion is finished, which should happen
-          // immediately and re-check the whole queue.
-        } else if (this._isMediaSegmentQueueInterrupted.getValue()) {
+        if (this._isMediaSegmentQueueInterrupted.getValue()) {
           log.debug("SF", "Segment fetching postponed due to interruption.");
         } else {
           log.debug("SF", "Starting media segment queue.", { type });
@@ -371,6 +364,8 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
 
     /** Only set if init segment. This is the timescale found when parsing it. */
     let parsedInitTimescale: number | null | undefined;
+    /** For init requests, allows to release the "init timescale" signal for parallel requests */
+    let releaseInitInfo: () => void = noop;
 
     /** If `true`, callbacks for this request should no longer do work. */
     let isTaskFinished = false;
@@ -387,6 +382,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         contentInfo.initSegmentRequest = null;
       }
       isTaskFinished = true;
+      releaseInitInfo();
     });
 
     /**
@@ -494,6 +490,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           };
 
           if (isInit) {
+            // Media started by a fullyLoadedSegment listener must not use the
+            // previous init's timescale.
+            releaseInitInfo = initSegmentInfo.setAndHold(parsedInitTimescale ?? null);
             emitFullyLoaded();
           } else {
             initSegmentInfo.whenAvailable(emitFullyLoaded, canceller.signal);
@@ -508,22 +507,18 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             unlinkCanceller();
             isTaskFinished = true;
             if (contentInfo.initSegmentRequest !== pendingRequest) {
+              releaseInitInfo();
               return;
             }
             if (parsedInitTimescale === undefined) {
               log.warn("SF", "Init request completed without a chunk.");
             }
 
-            // Signal to potential new scheduled media segments that a new timescale is
-            // coming, but only release when the clean-up is done.
-            const release = initSegmentInfo.setAndHold(parsedInitTimescale ?? null);
             contentInfo.initSegmentRequest = null;
             contentInfo.initSegmentLoaded = true;
             this._onSegmentRequestEnded(contentInfo, segment);
-            release();
           } else if (contentInfo.pendingMediaRequest !== pendingRequest) {
             canceller.cancel("Obsolete media request ended");
-            return;
           } else {
             initSegmentInfo.whenAvailable(() => {
               if (isObsolete()) {
@@ -535,6 +530,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               this._onSegmentRequestEnded(contentInfo, segment);
             }, canceller.signal);
           }
+          releaseInitInfo();
         },
       },
       canceller.signal,
@@ -719,8 +715,7 @@ export interface ISegmentQueueEvent<T> {
    */
   fullyLoadedSegment: ISegment;
   /**
-   * Notify that the request for a segment ended with success and that the next
-   * request will now start.
+   * Notify that the request for a segment ended successfully.
    *
    * Unlike `fullyLoadedSegment`, the request is completely done at that
    * point. Segments can be requested again in a later update.
@@ -831,7 +826,7 @@ interface ISegmentQueueContentInfo {
    */
   initSegmentLoaded: boolean;
   /**
-   * Timescale announced in the initialization segment, set once its request
+   * Timescale held once all init chunks arrive and released after the request
    * ends. `null` when no initialization segment or timescale exists.
    */
   initSegmentInfo: DeferredValue<number | null>;
