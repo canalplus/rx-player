@@ -188,10 +188,6 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         if (val || currentCanceller.isUsed()) {
           return;
         }
-        const { pendingMediaRequest } = currentContentInfo;
-        if (pendingMediaRequest !== null && !pendingMediaRequest.canceller.isUsed()) {
-          return; // Interruptions only prevent new requests: this one never stopped.
-        }
         log.debug("SF", "Media segment can be loaded again, restarting queue.", {
           type: content.adaptation.type,
         });
@@ -329,8 +325,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     const initSegmentToLoad = getInitSegmentToRequest(contentInfo);
     if (initSegmentToLoad === null) {
       return;
-    }
-    if (initSegmentRequest === null) {
+    } else if (initSegmentRequest === null) {
       this._startSegmentRequest(contentInfo, initSegmentToLoad);
     } else if (initSegmentToLoad.priority !== initSegmentRequest.priority) {
       initSegmentRequest.priority = initSegmentToLoad.priority;
@@ -709,9 +704,10 @@ export interface ISegmentQueueEvent<T> {
    * The event indicating that the segment is now fully-processed is
    * `segmentRequestEnded` which should be triggered just after this one.
    *
-   * Dispatching a new queue on this event has (voluntarily) tolerant semantics;
-   * having that same segment at the top won't load it again, and not having it
-   * won't interrupt the request's termination.
+   * Queue updates from `fullyLoadedSegment` are intentionally flexible. You can
+   * keep or remove the current segment without cancelling its request. If still
+   * on top of the queue on its `segmentRequestEnded`, the queue may skip it.
+   * To ensure it is requested again,  wait for the `segmentRequestEnded` event.
    */
   fullyLoadedSegment: ISegment;
   /**
