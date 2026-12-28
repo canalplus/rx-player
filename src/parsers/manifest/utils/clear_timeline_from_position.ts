@@ -46,7 +46,7 @@ export default function clearTimelineFromPosition(
       const nextElt = timeline[1];
       if (nextElt !== undefined && nextElt.start <= firstAvailablePosition) {
         timeline.shift();
-        nbEltsRemoved += 1;
+        nbEltsRemoved += firstElt.repeatCount + 1;
       } else {
         // no next segment or next segment is available
         if (firstElt.duration <= 0) {
@@ -62,7 +62,7 @@ export default function clearTimelineFromPosition(
         if (nextRepeat > firstElt.repeatCount) {
           // every start is before
           timeline.shift();
-          nbEltsRemoved = firstElt.repeatCount + 1;
+          nbEltsRemoved += firstElt.repeatCount + 1;
         } else {
           // some repetitions start after and some before
           timeline[0] = {
