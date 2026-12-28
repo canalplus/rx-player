@@ -27,6 +27,7 @@ import type {
   ISegmentParserParsedInitChunk,
   ISegmentParserParsedMediaChunk,
 } from "../../../transports/index.ts";
+import DeferredValue from "../../../utils/deferred_value.ts";
 import EventEmitter from "../../../utils/event_emitter.ts";
 import objectAssign from "../../../utils/object_assign.ts";
 import SharedReference from "../../../utils/reference.ts";
@@ -163,14 +164,16 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     currentCanceller.signal.register(() => {
       downloadQueue.finish();
     });
+    const initSegmentInfo = new DeferredValue<number | null>();
+    if (initSegment === null) {
+      const release = initSegmentInfo.setAndHold(null);
+      release();
+    }
     const currentContentInfo: ISegmentQueueContentInfo = {
       content,
       initSegment,
       downloadQueue,
-      initSegmentInfoRef:
-        initSegment !== null
-          ? new SharedReference<number | undefined | null>(undefined)
-          : new SharedReference<number | undefined | null>(null),
+      initSegmentInfo,
       currentCanceller,
       initSegmentRequest: null,
       initSegmentLoaded: false,
@@ -355,7 +358,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     { segment, priority }: IQueuedSegment,
     nextSegment?: ISegment,
   ): void {
-    const { content, initSegmentInfoRef, currentCanceller } = contentInfo;
+    const { content, initSegmentInfo, currentCanceller } = contentInfo;
     if (currentCanceller.isUsed()) {
       return;
     }
@@ -469,10 +472,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           if (isInit) {
             parseChunk();
           } else {
-            // Runs synchronously if init metadata is already known.
-            initSegmentInfoRef.waitUntilDefined(parseChunk, {
-              clearSignal: canceller.signal,
-            });
+            initSegmentInfo.whenAvailable(parseChunk, canceller.signal);
           }
         },
 
@@ -496,10 +496,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           if (isInit) {
             emitFullyLoaded();
           } else {
-            // Runs synchronously if init metadata is already known.
-            initSegmentInfoRef.waitUntilDefined(emitFullyLoaded, {
-              clearSignal: canceller.signal,
-            });
+            initSegmentInfo.whenAvailable(emitFullyLoaded, canceller.signal);
           }
         },
 
@@ -517,34 +514,26 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               log.warn("SF", "Init request completed without a chunk.");
             }
 
-            // Publish the timescale before `segmentRequestEnded`, so media
-            // requested from there parse with this init's metadata.
-            initSegmentInfoRef.setValue(parsedInitTimescale ?? null);
-            if (
-              currentCanceller.isUsed() ||
-              contentInfo.initSegmentRequest !== pendingRequest
-            ) {
-              return;
-            }
+            // Signal to potential new scheduled media segments that a new timescale is
+            // coming, but only release when the clean-up is done.
+            const release = initSegmentInfo.setAndHold(parsedInitTimescale ?? null);
             contentInfo.initSegmentRequest = null;
             contentInfo.initSegmentLoaded = true;
             this._onSegmentRequestEnded(contentInfo, segment);
+            release();
           } else if (contentInfo.pendingMediaRequest !== pendingRequest) {
             canceller.cancel("Obsolete media request ended");
             return;
           } else {
-            initSegmentInfoRef.waitUntilDefined(
-              () => {
-                if (isObsolete()) {
-                  return;
-                }
-                unlinkCanceller();
-                isTaskFinished = true;
-                contentInfo.pendingMediaRequest = null;
-                this._onSegmentRequestEnded(contentInfo, segment);
-              },
-              { clearSignal: canceller.signal },
-            );
+            initSegmentInfo.whenAvailable(() => {
+              if (isObsolete()) {
+                return;
+              }
+              unlinkCanceller();
+              isTaskFinished = true;
+              contentInfo.pendingMediaRequest = null;
+              this._onSegmentRequestEnded(contentInfo, segment);
+            }, canceller.signal);
           }
         },
       },
@@ -852,9 +841,8 @@ interface ISegmentQueueContentInfo {
    */
   initSegmentLoaded: boolean;
   /**
-   * Emit the timescale announced in the initialization segment once its request ends.
-   * Emit `undefined` when this is not yet known.
-   * Emit `null` when no initialization segment or timescale exists.
+   * Timescale announced in the initialization segment, set once its request
+   * ends. `null` when no initialization segment or timescale exists.
    */
-  initSegmentInfoRef: SharedReference<number | undefined | null>;
+  initSegmentInfo: DeferredValue<number | null>;
 }
