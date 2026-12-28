@@ -1,5 +1,6 @@
 import { describe, beforeEach, afterEach, it, expect, vi } from "vitest";
 import RxPlayer from "../../../dist/es2017";
+import expectPlayerError from "../utils/expect_player_error.js";
 import launchTestsForContent from "../utils/launch_tests_for_content.js";
 import sleep from "../../utils/sleep.js";
 import waitForPlayerState from "../../utils/waitForPlayerState";
@@ -157,6 +158,53 @@ describe("DASH content CENC wrong version in MPD", function () {
 });
 
 describe('DASH non-linear content with a "broken" sidx', function () {
+  it("reports a parse error when the video init segment has an unsupported SIDX reference", async () => {
+    const player = new RxPlayer();
+    const segmentLoader = (info, callbacks) => {
+      if (!info.isInit || info.trackType !== "video") {
+        callbacks.fallback();
+        return;
+      }
+
+      // This fixture has contiguous initialization and index ranges.
+      const [[initStart], [indexStart, indexEnd]] = info.byteRanges;
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", info.url);
+      xhr.responseType = "arraybuffer";
+      xhr.setRequestHeader("Range", `bytes=${initStart}-${indexEnd}`);
+      xhr.onload = () => {
+        if (xhr.status !== 206) {
+          callbacks.reject(new Error(`Unexpected init segment status: ${xhr.status}`));
+          return;
+        }
+        const bytes = new Uint8Array(xhr.response);
+        // The first reference of this version-0 SIDX starts 32 bytes into the box.
+        // Set reference_type to 1 (a nested SIDX, which the parser does not support).
+        bytes[indexStart - initStart + 32] |= 0x80;
+        callbacks.resolve({ data: bytes });
+      };
+      xhr.onerror = () =>
+        callbacks.reject(new Error("Could not load the video init segment"));
+      xhr.send();
+      return () => xhr.abort();
+    };
+
+    try {
+      player.loadVideo({
+        url: brokenSidxManifestInfos.url,
+        transport: brokenSidxManifestInfos.transport,
+        segmentLoader,
+      });
+      await waitForPlayerState(player, "STOPPED", ["LOADING"]);
+      expectPlayerError(player, {
+        code: RxPlayer.ErrorCodes.PIPELINE_PARSE_ERROR,
+        type: RxPlayer.ErrorTypes.OTHER_ERROR,
+      });
+    } finally {
+      player.dispose();
+    }
+  });
+
   it(
     "should fix the broken byte-range of the last segment with the right option",
     async function () {

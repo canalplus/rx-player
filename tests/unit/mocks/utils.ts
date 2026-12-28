@@ -50,3 +50,21 @@ type PropertyKeys<T> = { [K in keyof T]: T[K] extends Function ? never : K }[key
 
 type MethodsMap<T> = { [K in MethodKeys<T>]: T[K] };
 type PropertiesMap<T> = { [K in PropertyKeys<T>]: T[K] };
+
+/** A promise whose settlement is controlled by the test. */
+export function createDeferredPromise<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+} {
+  let resolve: ((value: T) => void) | undefined;
+  let reject: ((error: unknown) => void) | undefined;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  if (resolve === undefined || reject === undefined) {
+    throw new Error("Promise executor did not run synchronously");
+  }
+  return { promise, resolve, reject };
+}
