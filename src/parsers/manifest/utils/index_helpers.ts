@@ -40,8 +40,8 @@ export interface IIndexSegment {
  * @returns {Number}
  */
 export function calculateRepeat(
-  element: IIndexSegment,
-  nextElement?: IIndexSegment | null | undefined,
+  element: Readonly<IIndexSegment>,
+  nextElement?: Readonly<IIndexSegment> | null | undefined,
   maxPosition?: number | undefined,
 ): number {
   const { repeatCount } = element;
@@ -73,8 +73,8 @@ export function calculateRepeat(
  * @returns {Number}
  */
 export function getIndexSegmentEnd(
-  segment: IIndexSegment,
-  nextSegment: IIndexSegment | null,
+  segment: Readonly<IIndexSegment>,
+  nextSegment: Readonly<IIndexSegment> | null,
   maxPosition?: number,
 ): number {
   const { start, duration } = segment;
@@ -140,7 +140,7 @@ export function getTimescaledRange(
  * @returns {Number}
  */
 function getIndexOfLastObjectBefore(
-  timeline: IIndexSegment[],
+  timeline: ReadonlyArray<Readonly<IIndexSegment>>,
   timeTScaled: number,
 ): number {
   let low = 0;
@@ -166,7 +166,7 @@ function getIndexOfLastObjectBefore(
  */
 export function checkDiscontinuity(
   index: {
-    timeline: IIndexSegment[];
+    timeline: ReadonlyArray<Readonly<IIndexSegment>>;
     timescale: number;
     indexTimeOffset?: number;
   },

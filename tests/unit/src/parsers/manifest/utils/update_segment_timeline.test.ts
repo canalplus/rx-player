@@ -141,7 +141,9 @@ describe("Manifest Parsers utils - updateSegmentTimeline", () => {
       { start: 24000, duration: 1100, repeatCount: 0 },
       { start: 25100, duration: 1000, repeatCount: 1 },
     ];
+    const sharedEntry = oldTimeline1[1];
     expect(updateSegmentTimeline(oldTimeline1, newTimeline1)).toEqual(false);
+    expect(sharedEntry.repeatCount).toEqual(-1);
     expect(oldTimeline1).toEqual([
       { start: 0, duration: 500, repeatCount: 20 },
       { start: 11000, duration: 1000, repeatCount: 0 },
@@ -206,6 +208,7 @@ describe("Manifest Parsers utils - updateSegmentTimeline", () => {
       { start: 20000, duration: 5000, repeatCount: 0 },
     ];
     expect(updateSegmentTimeline(oldTimeline1, newTimeline1)).toEqual(false);
+    expect(newTimeline1[0]).toEqual({ start: 2000, duration: 500, repeatCount: 19 });
     expect(oldTimeline1).toEqual([
       { start: 0, duration: 1000, repeatCount: 0 },
       { start: 1000, duration: 500, repeatCount: 21 },
@@ -311,7 +314,9 @@ describe("Manifest Parsers utils - updateSegmentTimeline", () => {
       { start: 13700, duration: 7000, repeatCount: 0 },
       { start: 20700, duration: 5000, repeatCount: 0 },
     ];
+    const sharedEntry = oldTimeline1[1];
     expect(updateSegmentTimeline(oldTimeline1, newTimeline1)).toEqual(false);
+    expect(sharedEntry.repeatCount).toEqual(21);
     expect(oldTimeline1).toEqual([
       { start: 0, duration: 1000, repeatCount: 0 },
       { start: 1000, duration: 500, repeatCount: 2 },

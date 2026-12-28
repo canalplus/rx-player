@@ -17,15 +17,16 @@
 import type { IIndexSegment } from "./index_helpers.ts";
 
 /**
- * Remove segments which starts before the given `firstAvailablePosition` from
- * the timeline. `firstAvailablePosition` has to be time scaled.
+ * Remove segments that start before `firstAvailablePosition`, expressed in
+ * the timeline's timescale.
+ * This mutates the array in place and leaves the entry objects unchanged.
  * @param {Array.<Object>} timeline
  * @param {number} firstAvailablePosition
  * @returns {number} - Returns the number of removed segments. This includes
  * potential implicit segment from decremented `repeatCount` attributes.
  */
 export default function clearTimelineFromPosition(
-  timeline: IIndexSegment[],
+  timeline: Array<Readonly<IIndexSegment>>,
   firstAvailablePosition: number,
 ): number {
   let nbEltsRemoved = 0;
@@ -64,9 +65,11 @@ export default function clearTimelineFromPosition(
           nbEltsRemoved = firstElt.repeatCount + 1;
         } else {
           // some repetitions start after and some before
-          const newRepeat = firstElt.repeatCount - nextRepeat;
-          firstElt.start = nextStart;
-          firstElt.repeatCount = newRepeat;
+          timeline[0] = {
+            ...firstElt,
+            start: nextStart,
+            repeatCount: firstElt.repeatCount - nextRepeat,
+          };
           nbEltsRemoved += nextRepeat;
           return nbEltsRemoved;
         }

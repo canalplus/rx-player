@@ -98,7 +98,9 @@ export default function parseRepresentationIndex(
   let representationIndex: IRepresentationIndex;
   const segmentBase = getLastItemFromArray(representation.children.SegmentBase);
   const segmentList = getLastItemFromArray(representation.children.SegmentList);
-  const segmentTemplate = getLastItemFromArray(representation.children.SegmentTemplate);
+  const ownSegmentTemplate = getLastItemFromArray(
+    representation.children.SegmentTemplate,
+  );
   if (segmentBase !== undefined) {
     representationIndex = new BaseRepresentationIndex(
       {
@@ -116,11 +118,14 @@ export default function parseRepresentationIndex(
       },
       reprIndexCtxt,
     );
-  } else if (segmentTemplate !== undefined || context.parentSegmentTemplates.length > 0) {
+  } else if (
+    ownSegmentTemplate !== undefined ||
+    context.parentSegmentTemplates.length > 0
+  ) {
     const segmentTemplates: ISegmentTemplateIntermediateRepresentation[] =
       context.parentSegmentTemplates.slice();
-    if (segmentTemplate !== undefined) {
-      segmentTemplates.push(segmentTemplate);
+    if (ownSegmentTemplate !== undefined) {
+      segmentTemplates.push(ownSegmentTemplate);
     }
     const combinedTimelines: Pick<
       ISegmentTemplateChildren,
@@ -128,12 +133,14 @@ export default function parseRepresentationIndex(
     > = segmentTemplates.reduce(
       (
         acc: Pick<ISegmentTemplateChildren, "timeline" | "timelineParser">,
-        s: ISegmentTemplateIntermediateRepresentation,
+        template: ISegmentTemplateIntermediateRepresentation,
       ) => {
-        if (s.children.timeline !== undefined) {
-          acc.timeline = s.children.timeline;
-        } else if (s.children.timelineParser !== undefined) {
-          acc.timelineParser = s.children.timelineParser;
+        const { timeline, timelineParser } = template.children;
+        if (timeline !== undefined) {
+          // Each `RepresentationIndex` owns its array, but can share immutable entries.
+          acc.timeline = template === ownSegmentTemplate ? timeline : timeline.slice();
+        } else if (timelineParser !== undefined) {
+          acc.timelineParser = timelineParser;
         }
         return acc;
       },

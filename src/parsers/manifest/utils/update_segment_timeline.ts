@@ -22,6 +22,8 @@ import { getIndexSegmentEnd } from "./index_helpers.ts";
 /**
  * Update a complete array of segments in a given timeline with a [generally]
  * smaller but [generally] newer set of segments.
+ * This mutates `oldTimeline` in place and leaves the entry objects of both
+ * timelines unchanged.
  *
  * Returns a boolean:
  *   - If set to `true`, the old timeline was emptied and completely replaced by
@@ -36,8 +38,8 @@ import { getIndexSegmentEnd } from "./index_helpers.ts";
  * @returns {boolean}
  */
 export default function updateSegmentTimeline(
-  oldTimeline: IIndexSegment[],
-  newTimeline: IIndexSegment[],
+  oldTimeline: Array<Readonly<IIndexSegment>>,
+  newTimeline: ReadonlyArray<Readonly<IIndexSegment>>,
 ): boolean {
   if (oldTimeline.length === 0) {
     oldTimeline.push(...newTimeline);
@@ -76,8 +78,11 @@ export default function updateSegmentTimeline(
         return true;
       } else if (currElt.repeatCount === undefined || currElt.repeatCount <= 0) {
         if (currElt.repeatCount < 0) {
-          currElt.repeatCount =
-            Math.floor((newIndexStart - currElt.start) / currElt.duration) - 1;
+          oldTimeline[i] = {
+            ...currElt,
+            repeatCount:
+              Math.floor((newIndexStart - currElt.start) / currElt.duration) - 1,
+          };
         }
         oldTimeline.splice(i + 1, prevTimelineLength - (i + 1), ...newTimeline);
         return false;
@@ -100,12 +105,15 @@ export default function updateSegmentTimeline(
 
         // replace that one and those after it
         oldTimeline.splice(i, prevTimelineLength - i, ...newTimeline);
-        oldTimeline[i].start = currElt.start;
-        oldTimeline[i].repeatCount = newRepeatCount;
+        oldTimeline[i] = {
+          ...oldTimeline[i],
+          start: currElt.start,
+          repeatCount: newRepeatCount,
+        };
         return false;
       }
       log.warn("utils", "Manifest update removed previous segments");
-      oldTimeline[i].repeatCount = Math.floor(newCurrRepeat);
+      oldTimeline[i] = { ...currElt, repeatCount: Math.floor(newCurrRepeat) };
 
       // put it after this one
       oldTimeline.splice(i + 1, prevTimelineLength - (i + 1), ...newTimeline);
