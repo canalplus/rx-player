@@ -1785,7 +1785,7 @@ describe("SegmentQueue", () => {
       expect(mockCreateRequest).toHaveBeenCalledTimes(2);
     });
 
-    it("removes finished media from the latest queue when its listener adds init at the head", () => {
+    it("requests media again if it finishes with a new init ahead of it", () => {
       const queue = new SegmentQueue(fetcher, interruptedRef);
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
@@ -1803,11 +1803,11 @@ describe("SegmentQueue", () => {
 
       media.onAllChunksReceived();
       media.onComplete();
-      expect(wanted.getValue()).toEqual([initEntry, b]);
+      expect(wanted.getValue()).toEqual([initEntry, a, b]);
       expect(queue.getRequestedMediaSegment()).toBeNull();
       completeInit(2);
-      expect(wanted.getValue()).toEqual([b]);
-      expect(queue.getRequestedMediaSegment()).toBe(b.segment);
+      expect(wanted.getValue()).toEqual([a, b]);
+      expect(queue.getRequestedMediaSegment()).toBe(a.segment);
       expect(mockCreateRequest).toHaveBeenCalledTimes(4);
     });
 

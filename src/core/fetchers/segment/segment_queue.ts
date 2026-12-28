@@ -556,7 +556,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
   }
 
   /**
-   * Remove the completed segment if still in queue, notify listeners and
+   * Remove the completed segment if still at the queue head, notify listeners and
    * continue to the next request if needed.
    * @param {Object} contentInfo
    * @param {Object} segment - Init or media segment whose request just ended.
@@ -570,18 +570,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       return;
     }
     const remaining = downloadQueue.getValue();
-    if (remaining.length > 0) {
-      if (segment.isInit) {
-        if (remaining[0].segment.isInit) {
-          remaining.shift();
-        }
-      } else {
-        const firstMediaIndex = remaining[0].segment.isInit ? 1 : 0;
-        const firstMedia: IQueuedSegment | undefined = remaining[firstMediaIndex];
-        if (firstMedia !== undefined && firstMedia.segment.id === segment.id) {
-          remaining.splice(firstMediaIndex, 1);
-        }
-      }
+    const head = remaining[0]?.segment;
+    if (head?.isInit === segment.isInit && head.id === segment.id) {
+      remaining.shift();
     }
     this.trigger("segmentRequestEnded", segment);
     // A listener may have stopped this queue or started the next request.
@@ -716,9 +707,8 @@ export interface ISegmentQueueEvent<T> {
    *
    * Note that this event only indicates that you should now have received all
    * data from that segment. Left processing linked to its request might still
-   * be pending and the next request is not yet started. Thus calling e.g.
-   * the `stop` or `resetForContent` API at this step might interrupt valuable
-   * work.
+   * be pending. Thus calling e.g. the `stop` or `resetForContent` API at this
+   * step might interrupt valuable work.
    *
    * The event indicating that the segment is now fully-processed is
    * `segmentRequestEnded` which should be triggered just after this one.
