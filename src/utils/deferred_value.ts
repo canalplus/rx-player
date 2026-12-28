@@ -24,6 +24,7 @@ export default class DeferredValue<T> {
    */
   private _scheduledCallbacks: Array<{
     callback: (value: T) => void;
+    clearSignal: CancellationSignal;
     unregister: () => void;
   }>;
   /** Prevent a reentrant release from starting a nested flush. */
@@ -77,7 +78,7 @@ export default class DeferredValue<T> {
       callSafely(callback, this._state.value);
       return;
     }
-    const entry = { callback, unregister: noop };
+    const entry = { callback, clearSignal, unregister: noop };
     this._scheduledCallbacks.push(entry);
     entry.unregister = clearSignal.register(() => {
       const index = this._scheduledCallbacks.indexOf(entry);
@@ -100,7 +101,11 @@ export default class DeferredValue<T> {
           break;
         }
         entry.unregister();
-        callSafely(entry.callback, this._state.value);
+        // Another cancellation listener may have released the value before
+        // this callback's cancellation listener had a chance to run.
+        if (!entry.clearSignal.isCancelled()) {
+          callSafely(entry.callback, this._state.value);
+        }
       }
     } finally {
       this._isFlushing = false;

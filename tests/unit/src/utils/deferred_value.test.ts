@@ -77,6 +77,20 @@ describe("utils - DeferredValue", () => {
     expect(callback).toHaveBeenCalledExactlyOnceWith(2);
   });
 
+  it("should queue callbacks registered during a flush of the same value", () => {
+    const value = new DeferredValue<number>();
+    const { signal } = new TaskCanceller("test");
+    const events: string[] = [];
+    value.whenAvailable(() => {
+      value.whenAvailable((n) => events.push(`third: ${n}`), signal);
+      events.push("first ended");
+    }, signal);
+    value.whenAvailable((n) => events.push(`second: ${n}`), signal);
+    const release = value.setAndHold(1);
+    release();
+    expect(events).toEqual(["first ended", "second: 1", "third: 1"]);
+  });
+
   it("should preserve callback order when a callback releases a new value", () => {
     const value = new DeferredValue<number>();
     const { signal } = new TaskCanceller("test");
@@ -106,6 +120,25 @@ describe("utils - DeferredValue", () => {
     expect(callback).not.toHaveBeenCalled();
   });
 
+  it("should skip cancelled callbacks when cancellation triggers a release", () => {
+    const value = new DeferredValue<number>();
+    const canceller = new TaskCanceller("test");
+    const { signal } = new TaskCanceller("test");
+    const cancelled = vi.fn();
+    const active = vi.fn();
+    const release = value.setAndHold(1);
+    value.whenAvailable(cancelled, canceller.signal);
+    value.whenAvailable(active, signal);
+    value.whenAvailable(cancelled, canceller.signal);
+
+    // Cancellation listeners run in reverse order, so the release happens
+    // before either cancelled callback has been removed from the queue.
+    canceller.signal.register(release);
+    canceller.cancel("test");
+    expect(cancelled).not.toHaveBeenCalled();
+    expect(active).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
   it("should skip callbacks cancelled by an earlier callback", () => {
     const value = new DeferredValue<number>();
     const { signal } = new TaskCanceller("test");
@@ -119,6 +152,26 @@ describe("utils - DeferredValue", () => {
     release();
     expect(cancelled).not.toHaveBeenCalled();
     expect(last).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("should skip callbacks cancelled while a new value is held", () => {
+    const value = new DeferredValue<number>();
+    const { signal } = new TaskCanceller("test");
+    const canceller = new TaskCanceller("test");
+    const cancelled = vi.fn();
+    const active = vi.fn();
+    let releaseSecond: (() => void) | undefined;
+    value.whenAvailable(() => {
+      releaseSecond = value.setAndHold(2);
+    }, signal);
+    value.whenAvailable(cancelled, canceller.signal);
+    value.whenAvailable(active, signal);
+    const releaseFirst = value.setAndHold(1);
+    releaseFirst();
+    canceller.cancel("test");
+    releaseSecond?.();
+    expect(cancelled).not.toHaveBeenCalled();
+    expect(active).toHaveBeenCalledExactlyOnceWith(2);
   });
 
   it("should continue calling callbacks when one throws", () => {
