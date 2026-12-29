@@ -143,7 +143,7 @@ export default function RepresentationStream<TSegmentDataType>(
   );
   segmentQueue.addEventListener("parsedInitSegment", onParsedChunk, canceller.signal);
   segmentQueue.addEventListener("parsedMediaSegment", onParsedChunk, canceller.signal);
-  segmentQueue.addEventListener("emptyQueue", checkStatus, canceller.signal);
+  segmentQueue.addEventListener("queueEnded", checkStatus, canceller.signal);
   segmentQueue.addEventListener(
     "requestRetry",
     (payload) => {
