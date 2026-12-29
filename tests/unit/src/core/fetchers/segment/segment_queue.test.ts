@@ -116,9 +116,10 @@ describe("SegmentQueue", () => {
   });
 
   it("owns the init request before synchronous startup callbacks", () => {
+    const content = makeContent();
     const queue = new SegmentQueue(fetcher, interruptedRef);
     const initSeg = makeInitSegment("I");
-    let downloadQueue = queue.resetForContent(makeContent(), initSeg, undefined);
+    let downloadQueue = queue.resetForContent(content, initSeg, undefined);
 
     let requestedDuringStart;
     mockCreateRequest.mockImplementationOnce((_ctx, _priority, callbacks) => {
@@ -135,7 +136,11 @@ describe("SegmentQueue", () => {
 
     expect(requestedDuringStart).toBe(initSeg);
     expect(mockCreateRequest).toHaveBeenCalledTimes(2);
-    expect(mockUpdatePriority).not.toHaveBeenCalled();
+    expect(mockUpdatePriority).toHaveBeenCalledTimes(1);
+    expect(mockUpdatePriority).toHaveBeenCalledWith(
+      { ...content, segment: initSeg, nextSegment: undefined },
+      2,
+    );
     expect(getRequestSignal(0).isCancelled()).toBe(true);
     expect(getRequestSignal(1).isCancelled()).toBe(false);
     expect(queue.getRequestedInitSegment()).toBe(initSeg);
@@ -1529,7 +1534,7 @@ describe("SegmentQueue", () => {
       const wanted = queue.resetForContent(makeContent(), init, undefined);
       const a = { segment: makeMediaSegment("A"), priority: 3 };
       const b = { segment: makeMediaSegment("B"), priority: 1 };
-      const initItem = { segment: init, priority: 0 };
+      const initItem = { segment: init, priority: 2 };
 
       wanted.setValue([a, initItem, b]);
       expect(mockCreateRequest).toHaveBeenNthCalledWith(
@@ -1542,7 +1547,7 @@ describe("SegmentQueue", () => {
       expect(mockCreateRequest).toHaveBeenNthCalledWith(
         2,
         expect.objectContaining({ segment: init }),
-        a.priority,
+        initItem.priority,
         expect.anything(),
         expect.anything(),
       );
@@ -1570,7 +1575,7 @@ describe("SegmentQueue", () => {
       const init = makeInitSegment("init");
       const wanted = queue.resetForContent(makeContent(), init, undefined);
       const media = { segment: makeMediaSegment("media"), priority: 1 };
-      const initItem = { segment: init, priority: 0 };
+      const initItem = { segment: init, priority: 2 };
 
       wanted.setValue([initItem, media]);
       const initCallbacks = captureRequestCallbacks(1);
