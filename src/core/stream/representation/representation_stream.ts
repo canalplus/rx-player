@@ -29,10 +29,7 @@ import type { ISegment } from "../../../manifest/index.ts";
 import objectAssign from "../../../utils/object_assign.ts";
 import type { CancellationSignal } from "../../../utils/task_canceller.ts";
 import TaskCanceller, { CancellationError } from "../../../utils/task_canceller.ts";
-import type {
-  IParsedInitSegmentPayload,
-  IParsedSegmentPayload,
-} from "../../fetchers/segment/segment_queue.ts";
+import type { IParsedSegmentPayload } from "../../fetchers/segment/segment_queue.ts";
 import EncryptionDataNotifier from "./encryption_data_notifier.ts";
 import type {
   IRepresentationStreamArguments,
@@ -109,7 +106,7 @@ export default function RepresentationStream<TSegmentDataType>(
   const initSegmentState: IInitSegmentState = {
     segment: representation.index.getInitSegment(),
     uniqueId: null,
-    requestEnded: false,
+    fullyLoaded: false,
   };
   canceller.signal.register(() => {
     // Free initialization segment if one has been declared
@@ -141,8 +138,7 @@ export default function RepresentationStream<TSegmentDataType>(
     },
     canceller.signal,
   );
-  segmentQueue.addEventListener("parsedInitSegment", onParsedChunk, canceller.signal);
-  segmentQueue.addEventListener("parsedMediaSegment", onParsedChunk, canceller.signal);
+  segmentQueue.addEventListener("parsedSegment", onParsedChunk, canceller.signal);
   segmentQueue.addEventListener("queueEnded", checkStatus, canceller.signal);
   segmentQueue.addEventListener(
     "requestRetry",
@@ -180,15 +176,8 @@ export default function RepresentationStream<TSegmentDataType>(
       segmentSink
         .signalSegmentComplete(objectAssign({ segment }, content))
         .catch(onFatalBufferError);
-    },
-    canceller.signal,
-  );
-  segmentQueue.addEventListener(
-    "segmentRequestEnded",
-    (segment) => {
       if (segment.isInit) {
-        initSegmentState.requestEnded = true;
-        checkStatus();
+        initSegmentState.fullyLoaded = true;
       }
     },
     canceller.signal,
@@ -249,31 +238,22 @@ export default function RepresentationStream<TSegmentDataType>(
 
     const terminateVal = terminate.getValue();
     if (terminateVal === null) {
-      let nextQueue = neededSegments;
-      if (!representation.index.isInitialized()) {
-        const init = initSegmentState.segment;
-        if (init === null) {
-          log.warn("Stream", "Uninitialized index without an initialization segment", {
-            bufferType,
-            representationBitrate: content.representation.bitrate,
-          });
-        } else if (initSegmentState.requestEnded) {
-          log.warn(
-            "Stream",
-            "Uninitialized index with an already loaded initialization segment",
-            {
-              bufferType,
-              representationBitrate: content.representation.bitrate,
-            },
-          );
-        } else if (neededSegments.length === 0) {
-          nextQueue = [
-            {
-              segment: init,
-              priority: getSegmentPriority(period.start, initialWantedTime),
-            },
-          ];
-        }
+      const needsIndex = !representation.index.isInitialized();
+      const nextQueue = neededSegments;
+      if (
+        initSegmentState.segment !== null &&
+        !initSegmentState.fullyLoaded &&
+        (needsIndex || neededSegments.length > 0)
+      ) {
+        const priority =
+          neededSegments[0]?.priority ??
+          getSegmentPriority(period.start, initialWantedTime);
+        nextQueue.unshift({ segment: initSegmentState.segment, priority });
+      } else if (needsIndex) {
+        log.warn("Stream", "Uninitialized index with no init segment to load", {
+          bufferType,
+          representationBitrate: representation.bitrate,
+        });
       }
       segmentsToLoadRef.setValue(nextQueue);
       if (canceller.signal.isCancelled()) {
@@ -292,22 +272,30 @@ export default function RepresentationStream<TSegmentDataType>(
       callbacks.terminating();
       return;
     } else {
-      // Non-urgent termination wanted:
-      // End the download of the current media segment if pending and
-      // terminate once either that request is finished or another segment
-      // is wanted instead, whichever comes first.
+      // Finish the pending init segment request and keep the current
+      // media segment request only if it is still the first one needed.
       const mostNeededSegment = neededSegments[0];
+      const pendingInitSegment = segmentQueue.getRequestedInitSegment();
       const currentSegmentRequest = segmentQueue.getRequestedMediaSegment();
-      const nextQueue =
+      const nextQueue = [];
+      if (pendingInitSegment !== null) {
+        const priority =
+          mostNeededSegment === undefined
+            ? getSegmentPriority(period.start, initialWantedTime)
+            : mostNeededSegment.priority;
+        nextQueue.push({ segment: pendingInitSegment, priority });
+      }
+      if (
         mostNeededSegment !== undefined &&
         currentSegmentRequest?.id === mostNeededSegment.segment.id
-          ? [mostNeededSegment]
-          : [];
+      ) {
+        nextQueue.push(mostNeededSegment);
+      }
       segmentsToLoadRef.setValue(nextQueue);
       if (canceller.signal.isCancelled()) {
         return; // previous call has stopped loading operations by side-effect
       }
-      if (nextQueue.length === 0 && segmentQueue.getRequestedInitSegment() === null) {
+      if (nextQueue.length === 0) {
         log.debug("Stream", "No request left, terminate", {
           bufferType,
           representationBitrate: content.representation.bitrate,
@@ -325,7 +313,6 @@ export default function RepresentationStream<TSegmentDataType>(
       imminentDiscontinuity: status.imminentDiscontinuity,
       isEmptyStream: false,
       hasFinishedLoading: status.hasFinishedLoading,
-      neededSegments: status.neededSegments,
     });
     if (canceller.signal.isCancelled()) {
       return; // previous callback has stopped loading operations by side-effect
@@ -347,11 +334,7 @@ export default function RepresentationStream<TSegmentDataType>(
    * SegmentSink and emitting the right events.
    * @param {Object} evt
    */
-  function onParsedChunk(
-    evt:
-      | IParsedInitSegmentPayload<TSegmentDataType>
-      | IParsedSegmentPayload<TSegmentDataType>,
-  ): void {
+  function onParsedChunk(evt: IParsedSegmentPayload<TSegmentDataType>): void {
     drmNotifier.onNewProtectionData(evt.protectionData);
 
     if (evt.segmentType === "init") {
@@ -471,6 +454,6 @@ interface IInitSegmentState {
    * `null` either when it doesn't exist or when it has not been declared yet.
    */
   uniqueId: string | null;
-  /** Whether the initialization segment's request finished. */
-  requestEnded: boolean;
+  /** Whether the initialization segment's has now been loaded. */
+  fullyLoaded: boolean;
 }

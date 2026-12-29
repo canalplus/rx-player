@@ -438,6 +438,8 @@ export interface ISegmentFetcherCallbacks<TSegmentDataType> {
    * When this callback is called the underlying request (if any) has finished.
    * The fetcher may still report information about the request before its
    * Promise settles.
+   *
+   * This callback is always called before the fetcher's Promise resolves.
    */
   onAllChunksReceived(): void;
 

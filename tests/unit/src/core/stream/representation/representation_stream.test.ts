@@ -200,7 +200,7 @@ describe("RepresentationStream", () => {
   }
 
   it("promotes a pending init-only request when playback reaches its Period", () => {
-    mockGetBufferStatus.mockReturnValue(makeBufferStatus([]));
+    mockGetBufferStatus.mockImplementation(() => makeBufferStatus([]));
     const { requests, updatePriority } = startStream(false, 30);
     expect(requests[0].priority).toBeGreaterThan(0);
 
@@ -210,8 +210,25 @@ describe("RepresentationStream", () => {
     expect(requests).toHaveLength(1);
   });
 
+  it("cancels both requests when the media segment is no longer needed", () => {
+    const mediaSegment = createSegment({ id: "media" });
+    mockGetBufferStatus.mockImplementation(() =>
+      makeBufferStatus([{ segment: mediaSegment, priority: 2 }]),
+    );
+    const { requests, initSegment, bufferGoal } = startStream(true);
+    const [mediaRequest, initRequest] = requests;
+    expect(initRequest.segment).toBe(initSegment);
+    expect(mediaRequest.segment).toBe(mediaSegment);
+
+    mockGetBufferStatus.mockImplementation(() => makeBufferStatus([]));
+    bufferGoal.setValue(5);
+
+    expect(initRequest.signal.isCancelled()).toBe(true);
+    expect(mediaRequest.signal.isCancelled()).toBe(true);
+  });
+
   it("terminates when the init request needs a retry during a non-urgent switch", () => {
-    mockGetBufferStatus.mockReturnValue(makeBufferStatus([]));
+    mockGetBufferStatus.mockImplementation(() => makeBufferStatus([]));
     const { requests, terminate, terminating, warning } = startStream(false);
     const request = requests[0];
     expect(request.segment.isInit).toBe(true);
@@ -230,10 +247,10 @@ describe("RepresentationStream", () => {
 
   it("terminates when the media request needs a retry during a non-urgent switch", () => {
     const media = { segment: createSegment({ id: "media" }), priority: 2 };
-    mockGetBufferStatus.mockReturnValue(makeBufferStatus([media]));
+    mockGetBufferStatus.mockImplementation(() => makeBufferStatus([media]));
     const { requests, terminate, terminating, warning } = startStream(true);
     const request = requests[0];
-    expect(request.segment.isInit).toBe(false);
+    expect(request.segment).toBe(media.segment);
     const error = new OtherError("PIPELINE_LOAD_ERROR", "network error");
 
     request.callbacks.onRetry(error);
@@ -249,10 +266,11 @@ describe("RepresentationStream", () => {
 
   it("reports an out-of-sync Manifest before switching Representation on retry", () => {
     const media = { segment: createSegment({ id: "media" }), priority: 2 };
-    mockGetBufferStatus.mockReturnValue(makeBufferStatus([media]));
+    mockGetBufferStatus.mockImplementation(() => makeBufferStatus([media]));
     const { requests, terminate, terminating, manifestMightBeOufOfSync } =
       startStream(true);
     const request = requests[0];
+    expect(request.segment).toBe(media.segment);
     const events: string[] = [];
     manifestMightBeOufOfSync.mockImplementation(() => {
       events.push("manifest out of sync");
@@ -274,7 +292,7 @@ describe("RepresentationStream", () => {
   });
 
   it("waits for the only pending init request to end before non-urgent termination", () => {
-    mockGetBufferStatus.mockReturnValue(makeBufferStatus([]));
+    mockGetBufferStatus.mockImplementation(() => makeBufferStatus([]));
     const {
       requests,
       segmentQueue,
@@ -308,7 +326,7 @@ describe("RepresentationStream", () => {
 
   it("waits for the init request to end before non-urgent termination when media was wanted", () => {
     const mediaSegment = createSegment({ id: "media" });
-    mockGetBufferStatus.mockReturnValue(
+    mockGetBufferStatus.mockImplementation(() =>
       makeBufferStatus([{ segment: mediaSegment, priority: 2 }]),
     );
     const {
@@ -319,18 +337,21 @@ describe("RepresentationStream", () => {
       terminate,
       bufferGoal,
       terminating,
+      updatePriority,
     } = startStream(true);
 
     // The init segment is requested with the priority of the first media segment
     expect(segmentQueue.getRequestedInitSegment()).toBe(initSegment);
     expect(segmentQueue.getRequestedMediaSegment()).toBe(mediaSegment);
     const request = requests[1];
+    expect(request.segment).toBe(initSegment);
     expect(request.priority).toBe(2);
 
-    // No media is needed anymore, the media request is cancelled but not init's
-    mockGetBufferStatus.mockReturnValue(makeBufferStatus([]));
+    // Only the init segment request should continue during the switch.
+    mockGetBufferStatus.mockImplementation(() => makeBufferStatus([]));
     terminate.setValue({ urgent: false, reason: "switch" });
     expect(segmentQueue.getRequestedMediaSegment()).toBeNull();
+    expect(updatePriority).toHaveBeenCalledExactlyOnceWith(0);
     request.callbacks.onChunk(() => makeParsedInitChunk());
     request.callbacks.onAllChunksReceived();
     expect(signalSegmentComplete).toHaveBeenCalledTimes(1);
@@ -349,7 +370,7 @@ describe("RepresentationStream", () => {
 
   it("keeps a downloaded media segment waiting for init on non-urgent termination", () => {
     const mediaSegment = createSegment({ id: "media" });
-    mockGetBufferStatus.mockReturnValue(
+    mockGetBufferStatus.mockImplementation(() =>
       makeBufferStatus([{ segment: mediaSegment, priority: 2 }]),
     );
     const {
@@ -378,18 +399,17 @@ describe("RepresentationStream", () => {
 
     initRequest.callbacks.onChunk(() => makeParsedInitChunk());
     initRequest.callbacks.onAllChunksReceived();
-    expect(signalSegmentComplete).toHaveBeenCalledTimes(2);
-    expect(signalSegmentComplete).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ segment: mediaSegment }),
-    );
-    expect(signalSegmentComplete).toHaveBeenNthCalledWith(
-      2,
+    expect(signalSegmentComplete).toHaveBeenCalledTimes(1);
+    expect(signalSegmentComplete).toHaveBeenCalledWith(
       expect.objectContaining({ segment: initSegment }),
     );
     expect(terminating).not.toHaveBeenCalled();
 
     initRequest.callbacks.onComplete();
+    expect(signalSegmentComplete).toHaveBeenCalledTimes(2);
+    expect(signalSegmentComplete).toHaveBeenLastCalledWith(
+      expect.objectContaining({ segment: mediaSegment }),
+    );
     expect(initRequest.signal.isCancelled()).toBe(false);
     expect(terminating).toHaveBeenCalledTimes(1);
     expect(requests).toHaveLength(2);

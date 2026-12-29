@@ -15,10 +15,6 @@ import type {
   ISegmentFetcherCallbacks,
   ISegmentLoaderContent,
 } from "../../../../../../src/core/fetchers/segment/segment_fetcher.ts";
-import type {
-  IParsedInitSegmentPayload,
-  IParsedSegmentPayload,
-} from "../../../../../../src/core/fetchers/segment/segment_queue.ts";
 import type { scheduleRequestWithCdns } from "../../../../../../src/core/fetchers/utils/schedule_request.ts";
 import type { ICmcdQueryPayload } from "../../../../../../src/public_types.ts";
 import type {
@@ -115,17 +111,15 @@ function makeContent(): ISegmentLoaderContent {
   };
 }
 
-function makeParsed(
-  type: "init" | "media" = "media",
-  duration = 2,
-): IParsedSegmentPayload<ArrayBuffer> | IParsedInitSegmentPayload<ArrayBuffer> {
+type IParsedChunk = ReturnType<ISegmentParser<ArrayBuffer, ArrayBuffer>>;
+
+function makeParsed(type: "init" | "media" = "media", duration = 2): IParsedChunk {
   if (type === "init") {
     return {
       segmentType: "init",
       initializationData: new Uint8Array([5, 6, 8]).buffer,
       protectionData: [],
       initializationDataSize: 3,
-      segment: createSegment({ isInit: true }),
     };
   }
   return {
@@ -139,7 +133,6 @@ function makeParsed(
     chunkOffset: 0,
     chunkSize: 3,
     chunkData: new Uint8Array([7, 7, 7]).buffer,
-    segment: createSegment(),
   };
 }
 
@@ -162,9 +155,7 @@ function makeCreatedResult(
 }
 
 function makePipeline(
-  parsedResult:
-    | IParsedSegmentPayload<ArrayBuffer>
-    | IParsedInitSegmentPayload<ArrayBuffer> = makeParsed(),
+  parsedResult: IParsedChunk = makeParsed(),
   loadResult:
     | ISegmentLoaderResultSegmentLoaded<ArrayBuffer>
     | ISegmentLoaderResultSegmentCreated<ArrayBuffer> = makeLoadedResult(),

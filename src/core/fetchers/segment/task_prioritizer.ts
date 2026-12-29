@@ -66,9 +66,9 @@ export default class TaskPrioritizer<T> {
    *
    * @param {Function} taskFn
    * @param {number} priority
-   * @param {Object} callbacks
    * @param {Object} interruptWindowEnded - Set to `true` once the task reached
    * the point where a higher-priority task should no longer interrupt it.
+   * @param {Object} callbacks
    * @param {Object} cancelSignal
    * @returns {Promise}
    */
