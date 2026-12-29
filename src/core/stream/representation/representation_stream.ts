@@ -151,12 +151,25 @@ export default function RepresentationStream<TSegmentDataType>(
       if (canceller.signal.isCancelled()) {
         return; // If the previous callback led to loading operations being stopped, skip
       }
-      const retriedSegment = payload.segment;
+
       const { index } = representation;
-      if (index.isSegmentStillAvailable(retriedSegment) === false) {
-        checkStatus();
-      } else if (index.canBeOutOfSyncError(payload.error, retriedSegment)) {
+      const isSegmentAvailable = index.isSegmentStillAvailable(payload.segment);
+      if (
+        isSegmentAvailable !== false && // if segment could still be available
+        index.canBeOutOfSyncError(payload.error, payload.segment)
+      ) {
         callbacks.manifestMightBeOufOfSync();
+        if (canceller.signal.isCancelled()) {
+          return;
+        }
+      }
+
+      const terminationOrder = terminate.getValue();
+      if (terminationOrder !== null) {
+        canceller.cancel(terminationOrder.reason);
+        callbacks.terminating();
+      } else if (isSegmentAvailable === false) {
+        checkStatus();
       }
     },
     canceller.signal,
@@ -275,7 +288,6 @@ export default function RepresentationStream<TSegmentDataType>(
       if (canceller.signal.isCancelled()) {
         return; // previous call has stopped loading operations by side-effect
       }
-      segmentsToLoadRef.finish();
       canceller.cancel(terminateVal.reason);
       callbacks.terminating();
       return;
@@ -300,7 +312,6 @@ export default function RepresentationStream<TSegmentDataType>(
           bufferType,
           representationBitrate: content.representation.bitrate,
         });
-        segmentsToLoadRef.finish();
         canceller.cancel(terminateVal.reason);
         callbacks.terminating();
         return;

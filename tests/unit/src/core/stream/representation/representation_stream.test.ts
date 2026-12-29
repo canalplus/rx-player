@@ -8,6 +8,7 @@ import type {
   ITerminationOrder,
 } from "../../../../../../src/core/stream/representation/types.ts";
 import type { IBufferStatus } from "../../../../../../src/core/stream/representation/utils/get_buffer_status.ts";
+import { NetworkError, OtherError } from "../../../../../../src/errors/index.ts";
 import type { ISegment } from "../../../../../../src/manifest/index.ts";
 import type { IReadOnlyPlaybackObserver } from "../../../../../../src/playback_observer/types.ts";
 import type {
@@ -16,6 +17,7 @@ import type {
 } from "../../../../../../src/transports/types.ts";
 import noop from "../../../../../../src/utils/noop.ts";
 import SharedReference from "../../../../../../src/utils/reference.ts";
+import { RequestError } from "../../../../../../src/utils/request/index.ts";
 import type { CancellationSignal } from "../../../../../../src/utils/task_canceller.ts";
 import TaskCanceller from "../../../../../../src/utils/task_canceller.ts";
 import {
@@ -94,6 +96,9 @@ function startRepresentationStream(
       index: new DummyRepresentationIndex({
         getInitSegment: () => initSegment,
         isInitialized: () => initialized,
+        isSegmentStillAvailable: () => true,
+        canBeOutOfSyncError: (error) =>
+          error instanceof NetworkError && error.isHttpError(404),
         initialize: () => {
           initialized = true;
         },
@@ -104,6 +109,8 @@ function startRepresentationStream(
   const terminate = new SharedReference<ITerminationOrder | null>(null);
   const bufferGoal = new SharedReference(10);
   const terminating = vi.fn();
+  const warning = vi.fn();
+  const manifestMightBeOufOfSync = vi.fn<() => void>();
   RepresentationStream(
     {
       content,
@@ -123,10 +130,10 @@ function startRepresentationStream(
       streamStatusUpdate: noop,
       addedSegment: noop,
       encryptionDataEncountered: noop,
-      manifestMightBeOufOfSync: noop,
+      manifestMightBeOufOfSync,
       needsManifestRefresh: noop,
       inbandEvent: noop,
-      warning: noop,
+      warning,
       error: vi.fn(),
     },
     canceller.signal,
@@ -140,6 +147,8 @@ function startRepresentationStream(
     terminate,
     bufferGoal,
     terminating,
+    warning,
+    manifestMightBeOufOfSync,
   };
 }
 
@@ -199,6 +208,69 @@ describe("RepresentationStream", () => {
 
     expect(updatePriority).toHaveBeenCalledWith(0);
     expect(requests).toHaveLength(1);
+  });
+
+  it("terminates when the init request needs a retry during a non-urgent switch", () => {
+    mockGetBufferStatus.mockReturnValue(makeBufferStatus([]));
+    const { requests, terminate, terminating, warning } = startStream(false);
+    const request = requests[0];
+    expect(request.segment.isInit).toBe(true);
+    const error = new OtherError("PIPELINE_LOAD_ERROR", "network error");
+
+    request.callbacks.onRetry(error);
+    expect(request.signal.isCancelled()).toBe(false);
+    terminate.setValue({ urgent: false, reason: "switch" });
+    expect(terminating).not.toHaveBeenCalled();
+
+    request.callbacks.onRetry(error);
+    expect(warning).toHaveBeenCalledTimes(2);
+    expect(request.signal.isCancelled()).toBe(true);
+    expect(terminating).toHaveBeenCalledTimes(1);
+  });
+
+  it("terminates when the media request needs a retry during a non-urgent switch", () => {
+    const media = { segment: createSegment({ id: "media" }), priority: 2 };
+    mockGetBufferStatus.mockReturnValue(makeBufferStatus([media]));
+    const { requests, terminate, terminating, warning } = startStream(true);
+    const request = requests[0];
+    expect(request.segment.isInit).toBe(false);
+    const error = new OtherError("PIPELINE_LOAD_ERROR", "network error");
+
+    request.callbacks.onRetry(error);
+    expect(request.signal.isCancelled()).toBe(false);
+    terminate.setValue({ urgent: false, reason: "switch" });
+    expect(terminating).not.toHaveBeenCalled();
+
+    request.callbacks.onRetry(error);
+    expect(warning).toHaveBeenCalledTimes(2);
+    expect(request.signal.isCancelled()).toBe(true);
+    expect(terminating).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports an out-of-sync Manifest before switching Representation on retry", () => {
+    const media = { segment: createSegment({ id: "media" }), priority: 2 };
+    mockGetBufferStatus.mockReturnValue(makeBufferStatus([media]));
+    const { requests, terminate, terminating, manifestMightBeOufOfSync } =
+      startStream(true);
+    const request = requests[0];
+    const events: string[] = [];
+    manifestMightBeOufOfSync.mockImplementation(() => {
+      events.push("manifest out of sync");
+    });
+    terminating.mockImplementation(() => {
+      events.push("terminating");
+    });
+    terminate.setValue({ urgent: false, reason: "switch" });
+
+    request.callbacks.onRetry(
+      new NetworkError(
+        "PIPELINE_LOAD_ERROR",
+        new RequestError("seg", 404, "ERROR_HTTP_CODE"),
+      ),
+    );
+
+    expect(events).toEqual(["manifest out of sync", "terminating"]);
+    expect(request.signal.isCancelled()).toBe(true);
   });
 
   it("waits for the only pending init request to end before non-urgent termination", () => {
