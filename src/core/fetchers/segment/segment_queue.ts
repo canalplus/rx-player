@@ -33,7 +33,10 @@ import noop from "../../../utils/noop.ts";
 import objectAssign from "../../../utils/object_assign.ts";
 import SharedReference from "../../../utils/reference.ts";
 import TaskCanceller from "../../../utils/task_canceller.ts";
-import type { IPrioritizedSegmentFetcher } from "./prioritized_segment_fetcher.ts";
+import type {
+  IPreparedSegmentRequest,
+  IPrioritizedSegmentFetcher,
+} from "./prioritized_segment_fetcher.ts";
 
 /** Information about a Segment waiting to be loaded by the SegmentQueue. */
 export interface IQueuedSegment {
@@ -235,10 +238,8 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               prevPriority: currentSegmentRequest.priority,
               newPriority: nextItem.priority,
             });
-            this._segmentFetcher.updatePriority(
-              currentSegmentRequest.request,
-              nextItem.priority,
-            );
+            currentSegmentRequest.priority = nextItem.priority;
+            currentSegmentRequest.request.updatePriority(nextItem.priority);
           }
           return;
         }
@@ -252,10 +253,8 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         const initSegmentRequest = currentContentInfo.initSegmentRequest;
         if (next.initSegment !== null && initSegmentRequest !== null) {
           if (next.initSegment.priority !== initSegmentRequest.priority) {
-            this._segmentFetcher.updatePriority(
-              initSegmentRequest.request,
-              next.initSegment.priority,
-            );
+            initSegmentRequest.priority = next.initSegment.priority;
+            initSegmentRequest.request.updatePriority(next.initSegment.priority);
           }
           return;
         } else if (next.initSegment?.segment.id === initSegmentRequest?.segment.id) {
@@ -393,11 +392,14 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         recursivelyRequestSegments();
       };
 
-      /** Scheduled actual segment request. */
-      const request = this._segmentFetcher.createRequest(
+      const request = this._segmentFetcher.prepareRequest(
         context,
         priority,
         {
+          onError: (error) => {
+            unlinkCanceller();
+            stopQueueAndEmitError(error, "request err");
+          },
           /**
            * Callback called when the request has to be retried.
            * @param {Error} error
@@ -510,6 +512,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
               return;
             }
             unlinkCanceller();
+            if (contentInfo.mediaSegmentRequest !== pendingRequest) {
+              return;
+            }
             contentInfo.mediaSegmentRequest = null;
 
             if (isWaitingOnInitSegment) {
@@ -524,14 +529,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         canceller.signal,
       );
 
-      request.catch((error: unknown) => {
-        unlinkCanceller();
-        stopQueueAndEmitError(error, "request err");
-      });
-
-      if (!isComplete) {
-        contentInfo.mediaSegmentRequest = { segment, priority, request, canceller };
-      }
+      const pendingRequest = { segment, priority, request, canceller };
+      contentInfo.mediaSegmentRequest = pendingRequest;
+      request.start();
     };
     recursivelyRequestSegments();
   }
@@ -552,9 +552,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     const { content, initSegmentInfoRef } = contentInfo;
 
     if (contentInfo.initSegmentRequest !== null) {
-      contentInfo.initSegmentRequest.canceller.cancel(
-        reason ?? "SegmentQueue init restart",
-      );
+      const previous = contentInfo.initSegmentRequest;
+      contentInfo.initSegmentRequest = null;
+      previous.canceller.cancel(reason ?? "SegmentQueue init restart");
     }
     if (queuedInitSegment === null) {
       return;
@@ -570,25 +570,26 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
     const { segment, priority } = queuedInitSegment;
     const context = objectAssign({ segment, nextSegment: undefined }, content);
 
-    /**
-     * If `true` , the current task has either errored, finished, or was
-     * cancelled.
-     */
-    let isComplete = false;
+    /** If `true` , the current task has either errored or finished. */
+    let hasEnded = false;
 
     const stopQueueAndEmitError = (error: unknown, failureReason: string): void => {
-      if (isComplete || canceller.isUsed()) {
+      if (hasEnded || canceller.isUsed()) {
         return;
       }
-      isComplete = true;
+      hasEnded = true;
       this.stop(failureReason);
       this.trigger("error", error);
     };
 
-    const request = this._segmentFetcher.createRequest(
+    const request = this._segmentFetcher.prepareRequest(
       context,
       priority,
       {
+        onError: (error) => {
+          unlinkCanceller();
+          stopQueueAndEmitError(error, "request err");
+        },
         onRetry: (err: IPlayerError): void => {
           this.trigger("requestRetry", { segment, error: err });
         },
@@ -599,11 +600,18 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         },
         onComplete: () => {
           unlinkCanceller();
+          if (hasEnded || canceller.isUsed()) {
+            return;
+          }
+          if (contentInfo.initSegmentRequest !== pendingRequest) {
+            hasEnded = true;
+            return;
+          }
           contentInfo.initSegmentRequest = null;
-          isComplete = true;
+          hasEnded = true;
         },
         onChunk: (parse): void => {
-          if (isComplete) {
+          if (hasEnded || canceller.isUsed()) {
             return;
           }
           try {
@@ -618,7 +626,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           }
         },
         onAllChunksReceived: (): void => {
-          if (!isComplete) {
+          if (!hasEnded && !canceller.isUsed()) {
             this.trigger("fullyLoadedSegment", segment);
           }
         },
@@ -626,22 +634,9 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       canceller.signal,
     );
 
-    request.catch((error: unknown) => {
-      unlinkCanceller();
-      stopQueueAndEmitError(error, "request err");
-    });
-
-    canceller.signal.register(() => {
-      contentInfo.initSegmentRequest = null;
-      if (isComplete) {
-        return;
-      }
-      isComplete = true;
-    });
-
-    if (!isComplete) {
-      contentInfo.initSegmentRequest = { segment, priority, request, canceller };
-    }
+    const pendingRequest = { segment, priority, request, canceller };
+    contentInfo.initSegmentRequest = pendingRequest;
+    request.start();
   }
 }
 
@@ -753,7 +748,7 @@ interface ISegmentRequestObject {
   /** The segment the request is for. */
   segment: ISegment;
   /** The request itself. Can be used to update its priority. */
-  request: Promise<void>;
+  request: IPreparedSegmentRequest;
   /** Last set priority of the segment request (lower number = higher priority). */
   priority: number;
   /** Allows to cancel that segment from being requested. */
