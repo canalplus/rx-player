@@ -289,7 +289,7 @@ describe("AdaptationStream", () => {
     expect(waitingMediaSourceReload).toHaveBeenCalledTimes(2);
   });
 
-  it("should reduce infinite buffer goals to 5 minutes before applying the ratio", async () => {
+  it("should start from 5 minutes when reducing an infinite buffer goal", async () => {
     const { callbacks } = createCallbacks();
     const observedBufferGoals: number[] = [];
     let representationStreamCallCount = 0;
@@ -312,8 +312,12 @@ describe("AdaptationStream", () => {
       },
     );
 
+    const segmentSink = new DummySegmentSink({ bufferType: "video" });
+    vi.spyOn(segmentSink, "removeBuffer").mockResolvedValue([]);
+
     AdaptationStream(
       createArgs({
+        segmentSink,
         estimateRefValue: {
           representation,
           bitrate: undefined,
@@ -326,10 +330,7 @@ describe("AdaptationStream", () => {
       parentCanceller.signal,
     );
 
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(observedBufferGoals).toEqual([Infinity, 210]);
+    await vi.waitFor(() => expect(observedBufferGoals).toEqual([Infinity, 210]));
   });
 
   it("should create a representation stream directly on a continue strategy", () => {
@@ -717,34 +718,161 @@ describe("AdaptationStream", () => {
     expect(callbacks.error).toHaveBeenCalledWith(fatalError);
   });
 
-  it("should stop retrying buffer-full errors once the reduced goal is too small", () => {
+  it("should cap updated buffer goals without reducing smaller requests", async () => {
     const { callbacks } = createCallbacks();
-    let streamCallbacks: IRepresentationStreamCallbacks | undefined;
-    const formattedError = { code: "BUFFER_FULL_ERROR", reason: "full" };
+    const wantedBufferAhead = new SharedReference(30);
+    const segmentSink = new DummySegmentSink({ bufferType: "video" });
+    vi.spyOn(segmentSink, "removeBuffer").mockResolvedValue([]);
     mockGetRepresentationsSwitchingStrategy.mockReturnValue({
       type: "continue",
       value: undefined,
     });
+    mockFormatError.mockReturnValue({ code: "BUFFER_FULL_ERROR" });
+    const goals: Array<SharedReference<number>> = [];
+    const streams: IRepresentationStreamCallbacks[] = [];
     mockRepresentationStream.mockImplementation(
-      (_args: unknown, repCallbacks: IRepresentationStreamCallbacks) => {
-        streamCallbacks = repCallbacks;
+      (
+        args: { options: { bufferGoal: SharedReference<number> } },
+        repCallbacks: IRepresentationStreamCallbacks,
+      ) => {
+        goals.push(args.options.bufferGoal);
+        streams.push(repCallbacks);
       },
     );
-    mockFormatError.mockReturnValue(formattedError);
+    AdaptationStream(
+      createArgs({ segmentSink, wantedBufferAhead }),
+      callbacks,
+      parentCanceller.signal,
+    );
+    streams[0].error(new Error("buffer full"));
+    await vi.waitFor(() => expect(goals).toHaveLength(2));
+    wantedBufferAhead.setValue(10);
+    expect(goals[1].getValue()).toBe(10);
+    wantedBufferAhead.setValue(100);
+    expect(goals[1].getValue()).toBe(21);
+    wantedBufferAhead.setValue(10);
+    streams[1].error(new Error("buffer full"));
+    await vi.waitFor(() => expect(goals).toHaveLength(3));
+    expect(goals[2].getValue()).toBe(7);
+  });
+
+  it("should free buffer around the position, wait, then recreate the RepresentationStream on buffer-full errors", async () => {
+    const { callbacks } = createCallbacks();
+    const steps: string[] = [];
+    const observedBufferGoals: number[] = [];
+    let representationStreamCallCount = 0;
+    const segmentSink = new DummySegmentSink({ bufferType: "video" });
+    vi.spyOn(segmentSink, "removeBuffer").mockImplementation((start, end) => {
+      steps.push(`remove ${start}-${end}`);
+      return Promise.resolve([]);
+    });
+    mockCancellableSleep.mockImplementation((delay: number) => {
+      steps.push(`sleep ${delay}`);
+      return Promise.resolve();
+    });
+    mockGetRepresentationsSwitchingStrategy.mockReturnValue({
+      type: "continue",
+      value: undefined,
+    });
+    mockFormatError.mockReturnValue({ code: "BUFFER_FULL_ERROR" });
+    mockRepresentationStream.mockImplementation(
+      (
+        args: { options: { bufferGoal: SharedReference<number> } },
+        repCallbacks: IRepresentationStreamCallbacks,
+      ) => {
+        representationStreamCallCount++;
+        steps.push("create");
+        observedBufferGoals.push(args.options.bufferGoal.getValue());
+        if (representationStreamCallCount === 1) {
+          repCallbacks.error(new Error("buffer full"));
+        }
+      },
+    );
 
     AdaptationStream(
-      createArgs({
-        wantedBufferAhead: new SharedReference(2),
-      }),
+      createArgs({ segmentSink, wantedBufferAhead: new SharedReference(30) }),
       callbacks,
       parentCanceller.signal,
     );
 
-    streamCallbacks?.error(new Error("buffer full"));
-
-    expect(mockCancellableSleep).not.toHaveBeenCalled();
-    expect(callbacks.error).toHaveBeenCalledWith(formattedError);
+    await vi.waitFor(() => expect(representationStreamCallCount).toBe(2));
+    // position 10: before 10 - 5, after 10 + 30 + 12
+    expect(steps).toEqual([
+      "create",
+      "remove 0-5",
+      `remove 52-${Number.MAX_VALUE}`,
+      "sleep 2000",
+      "create",
+    ]);
+    expect(observedBufferGoals).toEqual([30, 21]);
+    expect(callbacks.error).not.toHaveBeenCalled();
   });
+
+  it("should still recreate the RepresentationStream if freeing the buffer fails", async () => {
+    const { callbacks } = createCallbacks();
+    let representationStreamCallCount = 0;
+    const segmentSink = new DummySegmentSink({ bufferType: "video" });
+    vi.spyOn(segmentSink, "removeBuffer").mockRejectedValue(new Error("remove failed"));
+    mockGetRepresentationsSwitchingStrategy.mockReturnValue({
+      type: "continue",
+      value: undefined,
+    });
+    mockFormatError.mockReturnValue({ code: "BUFFER_FULL_ERROR" });
+    mockRepresentationStream.mockImplementation(
+      (_args: unknown, repCallbacks: IRepresentationStreamCallbacks) => {
+        representationStreamCallCount++;
+        if (representationStreamCallCount === 1) {
+          repCallbacks.error(new Error("buffer full"));
+        }
+      },
+    );
+
+    AdaptationStream(createArgs({ segmentSink }), callbacks, parentCanceller.signal);
+
+    await vi.waitFor(() => expect(representationStreamCallCount).toBe(2));
+    expect(callbacks.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { wanted: 1, expected: [1, 1] },
+    { wanted: 2, expected: [2, 2] },
+    { wanted: 10, expected: [10, 7, 4.9, 3.43, 2.401, 2] },
+  ])(
+    "should retry until the limit reaches 2s for a goal of $wanted seconds",
+    async ({ wanted, expected }) => {
+      const { callbacks } = createCallbacks();
+      const formattedError = { code: "BUFFER_FULL_ERROR", reason: "full" };
+      const observedBufferGoals: number[] = [];
+      const segmentSink = new DummySegmentSink({ bufferType: "video" });
+      vi.spyOn(segmentSink, "removeBuffer").mockResolvedValue([]);
+      mockGetRepresentationsSwitchingStrategy.mockReturnValue({
+        type: "continue",
+        value: undefined,
+      });
+      mockFormatError.mockReturnValue(formattedError);
+      mockRepresentationStream.mockImplementation(
+        (
+          args: { options: { bufferGoal: SharedReference<number> } },
+          repCallbacks: IRepresentationStreamCallbacks,
+        ) => {
+          observedBufferGoals.push(args.options.bufferGoal.getValue());
+          repCallbacks.error(new Error("buffer full"));
+        },
+      );
+
+      AdaptationStream(
+        createArgs({ segmentSink, wantedBufferAhead: new SharedReference(wanted) }),
+        callbacks,
+        parentCanceller.signal,
+      );
+
+      await vi.waitFor(() => expect(callbacks.error).toHaveBeenCalledTimes(1));
+      expect(callbacks.error).toHaveBeenCalledWith(formattedError);
+      expect(observedBufferGoals).toHaveLength(expected.length);
+      expected.forEach((goal, i) => expect(observedBufferGoals[i]).toBeCloseTo(goal));
+      expect(mockCancellableSleep).toHaveBeenCalledTimes(expected.length - 1);
+    },
+  );
 
   it("should request a reload when the active representation is removed from the manifest", () => {
     const { callbacks, waitingMediaSourceReload } = createCallbacks();

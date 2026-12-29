@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import configHandler from "../../../../../../../src/config.ts";
-import type { IRepresentationStreamPlaybackObservation } from "../../../../../../../src/core/stream/representation/types.ts";
 import pushMediaSegment from "../../../../../../../src/core/stream/representation/utils/push_media_segment.ts";
 import type { IRange } from "../../../../../../../src/utils/ranges.ts";
-import SharedReference from "../../../../../../../src/utils/reference.ts";
 import TaskCanceller from "../../../../../../../src/utils/task_canceller.ts";
 import {
   DummyRepresentation,
@@ -12,10 +10,6 @@ import {
   DummyAdaptation,
   createSegment,
 } from "../../../../../mocks/manifest.ts";
-import {
-  DummyObservationPosition,
-  makeReadyOnlyPlaybackObserver,
-} from "../../../../../mocks/playback_observer.ts";
 import { DummySegmentSink } from "../../../../../mocks/segment_sinks.ts";
 
 const mockAppendSegmentToBuffer = vi.hoisted(() =>
@@ -29,21 +23,8 @@ vi.mock(
 );
 
 describe("pushMediaSegment", () => {
-  const mockedPlaybackObserver =
-    makeReadyOnlyPlaybackObserver<IRepresentationStreamPlaybackObservation>({
-      position: new DummyObservationPosition({
-        getWanted: vi.fn(() => 10),
-      }),
-      paused: {
-        last: false,
-        pending: undefined,
-      },
-      speed: 1,
-      canStream: true,
-    });
   const mockGetCurrent = vi.spyOn(configHandler, "getCurrent");
 
-  let mockBufferGoal: SharedReference<number>;
   let mockCanceller: TaskCanceller;
   const mockSegmentSink = new DummySegmentSink();
 
@@ -64,7 +45,6 @@ describe("pushMediaSegment", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    mockBufferGoal = new SharedReference<number>(30);
     mockCanceller = new TaskCanceller("pushInitSegment tests");
     mockGetCurrent.mockReturnValue({
       ...configHandler.getCurrent(),
@@ -76,8 +56,6 @@ describe("pushMediaSegment", () => {
   });
 
   afterEach(() => {
-    mockedPlaybackObserver.reset();
-    mockBufferGoal.finish();
     mockCanceller.cancel("test end");
     vi.resetModules();
   });
@@ -85,8 +63,6 @@ describe("pushMediaSegment", () => {
   it("should return null when chunkData is null", async () => {
     const result = await pushMediaSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
-        bufferGoal: mockBufferGoal,
         content: mockContent,
         initSegmentUniqueId: "init-123",
         parsedSegment: {
@@ -116,8 +92,6 @@ describe("pushMediaSegment", () => {
 
     const result = await pushMediaSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
-        bufferGoal: mockBufferGoal,
         content: mockContent,
         initSegmentUniqueId: "init-123",
         parsedSegment: {
@@ -136,7 +110,6 @@ describe("pushMediaSegment", () => {
     );
 
     expect(mockAppendSegmentToBuffer).toHaveBeenCalledWith(
-      mockedPlaybackObserver.observer,
       mockSegmentSink,
       {
         data: {
@@ -154,7 +127,6 @@ describe("pushMediaSegment", () => {
           end: mockSegment.end,
         },
       },
-      mockBufferGoal,
       mockCanceller.signal,
     );
 
@@ -171,8 +143,6 @@ describe("pushMediaSegment", () => {
 
     await pushMediaSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
-        bufferGoal: mockBufferGoal,
         content: mockContent,
         initSegmentUniqueId: null,
         parsedSegment: {
@@ -191,7 +161,6 @@ describe("pushMediaSegment", () => {
     );
 
     expect(mockAppendSegmentToBuffer).toHaveBeenCalledWith(
-      mockedPlaybackObserver.observer,
       mockSegmentSink,
       {
         data: {
@@ -209,7 +178,6 @@ describe("pushMediaSegment", () => {
           chunkSize: 2048,
         },
       },
-      mockBufferGoal,
       mockCanceller.signal,
     );
   });
@@ -219,8 +187,6 @@ describe("pushMediaSegment", () => {
     mockAppendSegmentToBuffer.mockResolvedValue([]);
     await pushMediaSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
-        bufferGoal: mockBufferGoal,
         content: mockContent,
         initSegmentUniqueId: "init-123",
         parsedSegment: {
@@ -239,7 +205,6 @@ describe("pushMediaSegment", () => {
     );
 
     expect(mockAppendSegmentToBuffer).toHaveBeenCalledWith(
-      {},
       mockSegmentSink,
       {
         data: {
@@ -257,7 +222,6 @@ describe("pushMediaSegment", () => {
           segment: mockSegment,
         },
       },
-      mockBufferGoal,
       mockCanceller.signal,
     );
   });
@@ -268,8 +232,6 @@ describe("pushMediaSegment", () => {
 
     await pushMediaSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
-        bufferGoal: mockBufferGoal,
         content: mockContent,
         initSegmentUniqueId: "init-123",
         parsedSegment: {
@@ -288,7 +250,6 @@ describe("pushMediaSegment", () => {
     );
 
     expect(mockAppendSegmentToBuffer).toHaveBeenCalledWith(
-      mockedPlaybackObserver.observer,
       mockSegmentSink,
       {
         data: {
@@ -306,7 +267,6 @@ describe("pushMediaSegment", () => {
           start: mockSegment.time,
         },
       },
-      mockBufferGoal,
       mockCanceller.signal,
     );
   });
@@ -317,8 +277,6 @@ describe("pushMediaSegment", () => {
 
     await pushMediaSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
-        bufferGoal: mockBufferGoal,
         content: mockContent,
         initSegmentUniqueId: "init-123",
         parsedSegment: {
@@ -337,7 +295,6 @@ describe("pushMediaSegment", () => {
     );
 
     expect(mockAppendSegmentToBuffer).toHaveBeenCalledWith(
-      mockedPlaybackObserver.observer,
       mockSegmentSink,
       {
         data: {
@@ -355,7 +312,6 @@ describe("pushMediaSegment", () => {
           chunkSize: 1024,
         },
       },
-      mockBufferGoal,
       mockCanceller.signal,
     );
   });
@@ -366,8 +322,6 @@ describe("pushMediaSegment", () => {
 
     await pushMediaSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
-        bufferGoal: mockBufferGoal,
         content: mockContent,
         initSegmentUniqueId: "init-123",
         parsedSegment: {
@@ -386,7 +340,6 @@ describe("pushMediaSegment", () => {
     );
 
     expect(mockAppendSegmentToBuffer).toHaveBeenCalledWith(
-      mockedPlaybackObserver.observer,
       mockSegmentSink,
       {
         data: {
@@ -405,7 +358,6 @@ describe("pushMediaSegment", () => {
           end: mockSegment.end,
         },
       },
-      mockBufferGoal,
       mockCanceller.signal,
     );
   });

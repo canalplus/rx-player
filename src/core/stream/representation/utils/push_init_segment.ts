@@ -21,15 +21,10 @@ import type {
   IPeriod,
   IRepresentation,
 } from "../../../../manifest/index.ts";
-import type { IReadOnlyPlaybackObserver } from "../../../../playback_observer/index.ts";
 import objectAssign from "../../../../utils/object_assign.ts";
-import type { IReadOnlySharedReference } from "../../../../utils/reference.ts";
 import type { CancellationSignal } from "../../../../utils/task_canceller.ts";
 import type { IPushedChunkData, SegmentSink } from "../../../segment_sinks/index.ts";
-import type {
-  IRepresentationStreamPlaybackObservation,
-  IStreamEventAddedSegmentPayload,
-} from "../types.ts";
+import type { IStreamEventAddedSegmentPayload } from "../types.ts";
 import appendSegmentToBuffer from "./append_segment_to_buffer.ts";
 
 /**
@@ -40,14 +35,11 @@ import appendSegmentToBuffer from "./append_segment_to_buffer.ts";
  */
 export default async function pushInitSegment<T>(
   {
-    playbackObserver,
     content,
     initSegmentUniqueId,
     segment,
     segmentSink,
-    bufferGoal,
   }: {
-    playbackObserver: IReadOnlyPlaybackObserver<IRepresentationStreamPlaybackObservation>;
     content: {
       adaptation: IAdaptation;
       manifest: IManifest;
@@ -58,7 +50,6 @@ export default async function pushInitSegment<T>(
     segmentData: T;
     segment: ISegment;
     segmentSink: SegmentSink;
-    bufferGoal: IReadOnlySharedReference<number>;
   },
   cancelSignal: CancellationSignal,
 ): Promise<IStreamEventAddedSegmentPayload | null> {
@@ -75,10 +66,8 @@ export default async function pushInitSegment<T>(
     content,
   );
   const buffered = await appendSegmentToBuffer(
-    playbackObserver,
     segmentSink,
     { data, inventoryInfos },
-    bufferGoal,
     cancelSignal,
   );
   return { content, segment, buffered };
