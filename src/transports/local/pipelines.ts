@@ -68,7 +68,7 @@ export default function getLocalManifestPipelines(
 
     parseManifest(manifestData: IRequestedData<unknown>): IManifestParserResult {
       const loadedManifest = manifestData.responseData;
-      if (typeof manifestData !== "object") {
+      if (typeof loadedManifest !== "object" || loadedManifest === null) {
         throw new Error("Wrong format for the manifest data");
       }
       const parsed = parseLocalManifest(loadedManifest as ILocalManifest);
