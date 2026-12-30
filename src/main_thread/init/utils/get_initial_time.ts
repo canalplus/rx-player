@@ -135,6 +135,14 @@ export default function getInitialTime(
         min,
         max,
       });
+      if (!isFinite(max)) {
+        log.warn(
+          "Init",
+          "Initial Position: maximum position unknown, ignoring startAt.fromLastPosition",
+          { max },
+        );
+        return min;
+      }
       return fromLastPosition >= 0 ? max : Math.max(min, max + fromLastPosition);
     } else if (!isNullOrUndefined(startAt.fromLivePosition)) {
       const livePosition = getLivePosition(manifest) ?? max;
@@ -144,6 +152,14 @@ export default function getInitialTime(
         livePosition,
         min,
       });
+      if (!isFinite(livePosition)) {
+        log.warn(
+          "Init",
+          "Initial Position: live position unknown, ignoring startAt.fromLivePosition",
+          { livePosition },
+        );
+        return min;
+      }
       return fromLivePosition >= 0
         ? livePosition
         : Math.max(min, livePosition + fromLivePosition);
@@ -154,10 +170,17 @@ export default function getInitialTime(
         min,
         max,
       });
-      if (percentage > 100) {
-        return max;
-      } else if (percentage < 0) {
+      if (percentage <= 0) {
         return min;
+      } else if (!isFinite(max)) {
+        log.warn(
+          "Init",
+          "Initial Position: maximum position unknown, ignoring startAt.percentage",
+          { max },
+        );
+        return min;
+      } else if (percentage > 100) {
+        return max;
       }
       const ratio = +percentage / 100;
       const extent = max - min;
