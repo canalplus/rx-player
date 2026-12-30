@@ -24,14 +24,14 @@ const REGXP_TIME_COLON = /^(?:(\d{2,}):)?(\d{2}):(\d{2})$/;
 const REGXP_TIME_COLON_MS = /^(?:(\d{2,}):)?(\d{2}):(\d{2}\.\d{2,})$/;
 
 // examples: 75f or 75.5f
-const REGXP_TIME_FRAMES = /^(\d*\.?\d*)f$/;
+const REGXP_TIME_FRAMES = /^(\d*(?:\.\d*)?)f$/;
 
 // examples: 50t or 50.5t
-const REGXP_TIME_TICK = /^(\d*\.?\d*)t$/;
+const REGXP_TIME_TICK = /^(\d*(?:\.\d*)?)t$/;
 
 // examples: 3.45h, 3m or 4.20s
 const REGXP_TIME_HMS =
-  /^(?:(\d*\.?\d*)h)?(?:(\d*\.?\d*)m)?(?:(\d*\.?\d*)s)?(?:(\d*\.?\d*)ms)?$/;
+  /^(?:(\d*(?:\.\d*)?)h)?(?:(\d*(?:\.\d*)?)m)?(?:(\d*(?:\.\d*)?)s)?(?:(\d*(?:\.\d*)?)ms)?$/;
 
 // examples: 50% 10%
 const REGXP_PERCENT_VALUES = /^(\d{1,2}|100)% (\d{1,2}|100)%$/;
