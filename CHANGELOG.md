@@ -1,33 +1,80 @@
 # Changelog
 
-## Current dev build: v4.6.0-dev.2026102700
+## Current dev build: v4.6.0-dev.2026123000
 
 ### Features
 
 - `MULTI_THREAD` is not an experimental feature anymore [#1885]
-- Call segmentLoader even in low-latency mode [#1883]
+- Call `segmentLoader` even in low-latency mode [#1883]
 - Add `data` callback to `segmentLoader` to allow progressive communication of data
   [#1883]
 - Add options to the `fallback` callback of a `segmentLoader` to allow customization of
   the corresponding HTTP request's headers [#1883]
+- Expose `isSpatialAudio` to the `representationFilter` callback [#1943]
 
 ### Bug fixes
 
 - Send error when manifest request failed post-initialization [#1923]
-- Force generateRequest call on PlayReady MediaKeys on Windows 11 Edge to work-around
+- Force `generateRequest` call on PlayReady MediaKeys on Windows 11 Edge to work-around
   PlayReady issue around mixed-encryption contents [#1920]
 - Fix Playstation 4 DRM session issues when re-creating a session with same keys [#1887]
+- Better report errors when attaching MediaKeys or a MediaSource [#1931, #1955]
+- Fix tracks still being selectable after their removal on a Manifest update in "main"
+  mode [#1929]
+- DASH: Fix `inbandEvents` potentially missing events when multiple emsg boxes are present
+  in a single segment [#1938]
+- DASH: Fix a corner case where some segments could be missing when the last
+  SegmentTimeline element has a negative repeat count [#1927]
+- DASH: Fix playback potentially not ending on DASH `SegmentBase` contents declaring
+  neither an initialization segment nor an indexRange [#1946]
+- DASH: Fix estimation of the maximum available position in some specific cases involving
+  both `SegmentTimeline` and `availabilityTimeOffset` [#1937]
 - WASM: Fix parsing of some attributes linked to low-latency contents which may have led
   to playing them less efficiently [#1893]
+- DRM: Fix a corner case where a DRM session could be re-used despite having incompatible
+  initialization data [#1933]
+- Text: Fix some corner cases of missing or wrongly displayed subtitles around Period
+  boundaries [#1952, #1953]
+- WebVTT: Fix missing or wrongly timed subtitles on some MP4 segments containing multiple
+  moof boxes or boxes with 64-bit sizes [#1947, #1950]
+- Prevent potential infinite loops when parsing malformed ISOBMFF boxes [#1928, #1939]
+- Fix some `startAt` options potentially preventing playback when the maximum available
+  position is unknown [#1988]
 - Do not use directly `Object.entries` and `WeakSet` anymore, to ensure applications not
   relying on polyfill can still integrate us easily [#1890]
+- Fix a small leak and potential unnecessary reloads after a `BUFFER_FULL_ERROR` [#1992]
+- Fix a small memory leak when retrying segment requests on multiple CDNs [#1934]
+- Fix a corner case where playback could fail when providing initialization segments
+  through a custom segmentLoader [#1930]
+- tools: Fix `mediaCapabilitiesProber` potentially skipping the browser's decodingInfo
+  check when given a numerical framerate [#1942]
 
 ### Other improvements
 
-- Honor Retry-After header for HTTP 429 retries [#1864]
+- ABR: Better detect sudden bandwidth drops when at risk of prolonged rebuffering [#1932]
+- Allow switching quality without waiting for a failed segment request to be retried
+  [#1982]
+- Prevent several rare occurrences of unnecessarily downloading the same segment multiple
+  times [#1973, #1974, #1975]
 - Prefer a codec continuity between Periods if possible [#1839]
-- Tizen: Validate "tvkey" DRM with dedicated init data for new Tizen Nagra support [#1898]
+- DASH: More spec-compliant handling of Location elements when refreshing the MPD [#1880]
+- DASH: Avoid unnecessary Manifest refreshes when receiving an emsg referring to an
+  already outdated Manifest [#1938]
+- DASH: Do not unnecessarily request segment indexes when the MPD already describes the
+  segments [#1945]
 - DASH: Do not request undeclared initialization segments [#1886]
+- DASH: Update first pass of MPD parsing to facilitate future "MPD patch" development
+  [#1652]
+- Honor Retry-After header for HTTP 429 retries [#1864]
+- Avoid rare cases of duplicate or wrongly cancelled requests when switching CDN after
+  multiple request failures [#1934, #1935, #1961]
+- Avoid potential unnecessary request retries and CDN switches on segment parsing errors
+  in low-latency mode [#1963, #1971]
+- DRM: Improve compatibility with contents combining valid and malformed pssh boxes
+  [#1941]
+- Avoid pushing segments downloaded before a seek when they are no longer needed [#1978]
+- Improve prioritization of initialization segment requests after seeking [#1981]
+- Tizen: Validate "tvkey" DRM with dedicated init data for new Tizen Nagra support [#1898]
 - WASM: Greatly improve performance and size (from `123kb` to `88kb`) of our optional
   WebAssembly MPD parser [#1907]
 - WASM: Ensure compatibility with the initial WASM browser version (a.k.a. MVP) to
@@ -35,8 +82,6 @@
 - WASM: `EMBEDDED_WASM` is now relying on a base64 string instead of a number array as
   this has (light) performance and size upsides [#1897]
 - WASM: update Rust edition to 2024 [#1914]
-- DASH: Update first pass of MPD parsing to facilitate future "MPD patch" development
-  [#1652]
 - Simplify MetaPlaylist Manifest loading by relying on the same code than other transports
   [#1487]
 - On "debug mode" worker-side logs have now worker-side timestamp [#1903]
