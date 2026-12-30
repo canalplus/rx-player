@@ -29,9 +29,9 @@ const REGXP_TIME_FRAMES = /^(\d*(?:\.\d*)?)f$/;
 // examples: 50t or 50.5t
 const REGXP_TIME_TICK = /^(\d*(?:\.\d*)?)t$/;
 
-// examples: 3.45h, 3m or 4.20s
+// examples: 3.45h, 3m, 4.20s or 500ms
 const REGXP_TIME_HMS =
-  /^(?:(\d*(?:\.\d*)?)h)?(?:(\d*(?:\.\d*)?)m)?(?:(\d*(?:\.\d*)?)s)?(?:(\d*(?:\.\d*)?)ms)?$/;
+  /^(?:(\d*(?:\.\d*)?)h)?(?:(\d*(?:\.\d*)?)m(?!s))?(?:(\d*(?:\.\d*)?)s)?(?:(\d*(?:\.\d*)?)ms)?$/;
 
 // examples: 50% 10%
 const REGXP_PERCENT_VALUES = /^(\d{1,2}|100)% (\d{1,2}|100)%$/;
