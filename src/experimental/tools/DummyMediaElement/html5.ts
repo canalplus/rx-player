@@ -1114,9 +1114,12 @@ export class DummyMediaElement
       };
     }
 
-    const isMissingMetadata = this._attachedMediaSource.sourceBuffers.some((sb) => {
-      return !sb.hasMetadata;
-    });
+    const { sourceBuffers } = this._attachedMediaSource;
+    const isMissingMetadata =
+      sourceBuffers.length === 0 ||
+      sourceBuffers.some((sb) => {
+        return !sb.hasMetadata;
+      });
     const isMissingKey = this._attachedMediaSource.sourceBuffers.some((sb) => {
       const metadata = sb.buffered.getMetadataFor(this._lastPosition.position);
       if (metadata === null || metadata.keyIds === null) {
