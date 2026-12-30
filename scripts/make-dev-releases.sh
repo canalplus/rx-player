@@ -73,7 +73,12 @@ check_dependency() {
 check_dependency git
 check_dependency echo
 check_dependency npm
-check_dependency sed
+
+current_branch=$(git branch --show-current)
+if [ -z "$current_branch" ]; then
+  err "HEAD is detached. Check out the branch you want to release from before running this script."
+fi
+
 if [ -z "$EDITOR" ]; then
   err "Environment variable EDITOR is not set. Please set it to your preferred text editor."
 fi
@@ -98,7 +103,6 @@ else
   incr=$2
 fi
 
-current_branch=$(git branch | sed -n -e 's/^\* \(.*\)/\1/p')
 date=$(date "+%Y%m%d")
 dev_version="${version}-dev.${date}${incr}"
 canal_version="${version}-canal.${date}${incr}"
