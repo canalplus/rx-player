@@ -910,8 +910,12 @@ export default class SegmentInventory {
 
         const firstI = i;
         let segmentSize = inventory[i].chunkSize;
+        let hasFailedChunk = inventory[i].status === ChunkStatus.Failed;
         i += 1;
         while (i < inventory.length && areSameContent(inventory[i].infos, content)) {
+          if (inventory[i].status === ChunkStatus.Failed) {
+            hasFailedChunk = true;
+          }
           const chunkSize = inventory[i].chunkSize;
           if (segmentSize !== undefined && chunkSize !== undefined) {
             segmentSize += chunkSize;
@@ -927,9 +931,9 @@ export default class SegmentInventory {
           this._inventory.splice(firstI + 1, length);
           i -= length;
         }
-        if (this._inventory[firstI].status === ChunkStatus.PartiallyPushed) {
-          this._inventory[firstI].status = ChunkStatus.FullyLoaded;
-        }
+        this._inventory[firstI].status = hasFailedChunk
+          ? ChunkStatus.Failed
+          : ChunkStatus.FullyLoaded;
         this._inventory[firstI].chunkSize = segmentSize;
         this._inventory[firstI].end = lastEnd;
         this._inventory[firstI].bufferedEnd = lastBufferedEnd;

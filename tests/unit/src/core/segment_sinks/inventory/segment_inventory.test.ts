@@ -265,6 +265,17 @@ describe("SegmentInventory", () => {
       expect(chunks[0].status).toBe(ChunkStatus.FullyLoaded);
     });
 
+    it.each([0, 1, 2])("marks the merge Failed if chunk %i failed", (failed) => {
+      const inv = new SegmentInventory();
+      const infos = makeChunkInfos({ start: 0, end: 15 }, "1");
+      for (let i = 0; i < 3; i++) {
+        inv.insertChunk({ ...infos, start: i * 5, end: (i + 1) * 5 }, i !== failed, 100);
+      }
+      inv.completeSegment(infos);
+      expect(inv.getInventory()).toHaveLength(1);
+      expect(inv.getInventory()[0].status).toBe(ChunkStatus.Failed);
+    });
+
     it("calls addBufferedSegment when bufferedStart and bufferedEnd are known", () => {
       const inv = new SegmentInventory();
       const infos = makeChunkInfos({ start: 0, end: 10 }, "1");
