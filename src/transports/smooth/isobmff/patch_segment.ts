@@ -119,7 +119,7 @@ export default function patchSegment(
 
     // add "free" box for the remaining space
     if (newMoofSizeDiff <= -8) {
-      segment.set(createFreeBox(-newMoofSizeDiff), newMoof.length);
+      segment.set(createFreeBox(-newMoofSizeDiff), oldMoofOffsets[0] + newMoof.length);
     }
 
     return segment;
