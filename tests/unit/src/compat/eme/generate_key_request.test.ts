@@ -1,12 +1,31 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { IMediaKeySession } from "../../../../../src/compat/browser_compatibility_types.ts";
 import generateKeyRequest, {
   patchInitData,
 } from "../../../../../src/compat/eme/generate_key_request.ts";
 import { createBox } from "../../../../../src/parsers/containers/isobmff/create_box.ts";
+import * as actual from "../../../../../src/parsers/containers/isobmff/get_box.ts";
 import { concat, itobe4 } from "../../../../../src/utils/byte_parsing.ts";
 
+const mocks = vi.hoisted(() => {
+  return {
+    getNextBoxOffsets: vi.fn(),
+    logWarn: vi.fn(),
+  };
+});
+vi.mock("../../../../../src/parsers/containers/isobmff/index.ts", () => ({
+  getNextBoxOffsets: mocks.getNextBoxOffsets,
+}));
+vi.mock("../../../../../src/log", () => ({
+  default: { warn: mocks.logWarn, debug: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
+
 const pssh = createBox("pssh", concat(4, new Uint8Array(16).fill(0x11), 4));
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  mocks.getNextBoxOffsets.mockImplementation(actual.getNextBoxOffsets);
+});
 
 describe("Compat - generateKeyRequest", () => {
   for (const size of [0, 1, 2, 3, 4, 5, 6, 7, 33]) {
@@ -38,5 +57,57 @@ describe("Compat - generateKeyRequest", () => {
     const cencPssh = createBox("pssh", concat([1, 0, 0, 0], cencSystemId, 8));
 
     expect(patchInitData(concat(cencPssh, pssh))).toEqual(concat(pssh, cencPssh));
+  });
+});
+
+describe("Compat - patchInitData - unreadable CENC PSSH", () => {
+  const cencSystemId = new Uint8Array([
+    0x10, 0x77, 0xef, 0xec, 0xc0, 0xb2, 0x4d, 0x02, 0xac, 0xe3, 0x3c, 0x1e, 0x52, 0xe2,
+    0xfb, 0x4b,
+  ]);
+  const cencPsshV0 = createBox("pssh", concat([0, 0, 0, 0], cencSystemId, 8));
+  const cencPsshV1 = createBox("pssh", concat([1, 0, 0, 0], cencSystemId, 8));
+
+  for (const thrown of [new Error("ISOBMFF: Size out of range"), "not an error"]) {
+    const desc = `thrown: ${String(thrown)}`;
+
+    it(`should not throw and warn when a CENC PSSH cannot be read (${desc})`, () => {
+      mocks.getNextBoxOffsets.mockImplementation(() => {
+        throw thrown;
+      });
+      expect(() => patchInitData(concat(pssh, cencPsshV1))).not.toThrow();
+      expect(mocks.logWarn).toHaveBeenCalledWith(
+        "DRM",
+        "could not read CENC PSSH box",
+        thrown instanceof Error ? thrown : "",
+      );
+      expect(mocks.logWarn).toHaveBeenCalledWith(
+        "DRM",
+        "could not read version of CENC PSSH",
+      );
+    });
+
+    it(`should drop a CENC PSSH that cannot be read (${desc})`, () => {
+      mocks.getNextBoxOffsets.mockImplementation(() => {
+        throw thrown;
+      });
+      expect(patchInitData(concat(cencPsshV1, pssh))).toEqual(pssh);
+    });
+
+    it(`should keep the CENC PSSH that can be read (${desc})`, () => {
+      mocks.getNextBoxOffsets
+        .mockImplementationOnce(() => {
+          throw thrown;
+        })
+        .mockImplementation(actual.getNextBoxOffsets);
+      expect(patchInitData(concat(cencPsshV1, pssh, cencPsshV0))).toEqual(
+        concat(pssh, cencPsshV0),
+      );
+    });
+  }
+
+  it("should not call getNextBoxOffsets on non-CENC PSSH", () => {
+    patchInitData(pssh);
+    expect(mocks.getNextBoxOffsets).not.toHaveBeenCalled();
   });
 });
