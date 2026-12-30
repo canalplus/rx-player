@@ -421,10 +421,9 @@ export default function AdaptationStream(
     let hasEncounteredError = false;
 
     /**
-     * Construct a `TaskCanceller`, triggered once the `RepresentationStream` we
-     * will create here announces that it is "terminating" (implies that it is
-     * done loading new data and will clean itself automatically once it has
-     * pushed all loaded segments).
+     * Construct a `TaskCanceller`, triggered when the `RepresentationStream`
+     * announces that it is "terminating" or is about to be retried after a
+     * buffer-full error.
      *
      * We keep it distinct from `globalCancelSignal` as the latter's lifetime may
      * be much much longer than our `RepresentationStream`'s.
@@ -493,6 +492,10 @@ export default function AdaptationStream(
           // If the `RepresentationStream` was terminating anyway, just exits
           cancellableSleep(4000, terminatingCanceller.signal)
             .then(() => {
+              if (terminatingCanceller.isUsed()) {
+                return;
+              }
+              terminatingCanceller.cancel("Retrying RepresentationStream");
               return createRepresentationStream(
                 representation,
                 terminateCurrentStream,
