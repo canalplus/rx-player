@@ -1,5 +1,5 @@
 import log from "../../../log.ts";
-import { be4toi } from "../../../utils/byte_parsing.ts";
+import { be4toi, be8toi } from "../../../utils/byte_parsing.ts";
 import { utf8ToStr } from "../../../utils/string_parsing.ts";
 import {
   getBoxContent,
@@ -56,28 +56,38 @@ export default function parseMp4EmbeddedWebVtt<T>(
     // No sample size == a single sample
     while (totalSize < (sample.size ?? 0)) {
       // Read the payload size.
-      const payloadSize = be4toi(mdat, mdatOffset);
+      let payloadSize = be4toi(mdat, mdatOffset);
       mdatOffset += 4;
-      totalSize += payloadSize;
 
       const currentBoxName = utf8ToStr(mdat.slice(mdatOffset, mdatOffset + 4));
       mdatOffset += 4;
 
+      let headerSize = 8;
+      if (payloadSize === 1) {
+        payloadSize = be8toi(mdat, mdatOffset);
+        mdatOffset += 8;
+        headerSize = 16;
+      }
+      totalSize += payloadSize;
+
       let currentBoxData: Uint8Array | null = null;
       if (currentBoxName === "vttc") {
-        if (payloadSize > 8) {
-          currentBoxData = mdat.slice(mdatOffset, mdatOffset + (payloadSize - 8));
-          mdatOffset += payloadSize - 8;
+        if (payloadSize > headerSize) {
+          currentBoxData = mdat.slice(
+            mdatOffset,
+            mdatOffset + (payloadSize - headerSize),
+          );
+          mdatOffset += payloadSize - headerSize;
         }
       } else if (currentBoxName === "vtte") {
-        if (payloadSize > 8) {
-          mdatOffset += payloadSize - 8;
+        if (payloadSize > headerSize) {
+          mdatOffset += payloadSize - headerSize;
         }
       } else {
         log.error("vtt", "encountered unknown fragmented vtt box", {
           box: currentBoxName,
         });
-        mdatOffset += Math.min(payloadSize - 8, 1);
+        mdatOffset += Math.min(payloadSize - headerSize, 1);
       }
 
       if (duration > 0) {
