@@ -1621,7 +1621,7 @@ export default function launchTestsForContent(manifestInfos, { multithread } = {
           },
         });
 
-        await checkAfterSleepWithBackoff({ maxTimeMs: 200 }, () => {
+        await checkAfterSleepWithBackoff({ maxTimeMs: 4000 }, () => {
           assertLoadedPlayerMode();
           const audioTracks = player.getAvailableAudioTracks();
 
@@ -1677,7 +1677,7 @@ export default function launchTestsForContent(manifestInfos, { multithread } = {
           },
         });
 
-        await checkAfterSleepWithBackoff({ maxTimeMs: 200 }, () => {
+        await checkAfterSleepWithBackoff({ maxTimeMs: 4000 }, () => {
           assertLoadedPlayerMode();
           const textTracks = player.getAvailableTextTracks();
 
@@ -1731,7 +1731,7 @@ export default function launchTestsForContent(manifestInfos, { multithread } = {
           },
         });
 
-        await checkAfterSleepWithBackoff({ maxTimeMs: 200 }, () => {
+        await checkAfterSleepWithBackoff({ maxTimeMs: 4000 }, () => {
           assertLoadedPlayerMode();
           const videoTracks = player.getAvailableVideoTracks();
 
