@@ -223,8 +223,19 @@ export default function generateSegmentLoader({
         const [completeChunks, remainingData] = extractCompleteChunks(concatenated);
         remainingProgressiveData = remainingData;
         completeChunks?.forEach((completeChunk) => {
+          if (cancelSignal.isCancelled()) {
+            return;
+          }
           hasEmittedChunk = true;
-          callbacks.onNewChunk(completeChunk);
+          try {
+            callbacks.onNewChunk(completeChunk);
+          } catch (err) {
+            log.warn(
+              "dash",
+              "Error in segment chunk handling",
+              err instanceof Error ? err : "Unknown Error",
+            );
+          }
         });
       };
 
@@ -339,11 +350,19 @@ export default function generateSegmentLoader({
         if (hasFinished || cancelSignal.isCancelled()) {
           return;
         }
-        callbacks.onProgress({
-          duration: _args.duration,
-          size: _args.size,
-          totalSize: _args.totalSize,
-        });
+        try {
+          callbacks.onProgress({
+            duration: _args.duration,
+            size: _args.size,
+            totalSize: _args.totalSize,
+          });
+        } catch (err) {
+          log.warn(
+            "dash",
+            "Error in segment progress handling",
+            err instanceof Error ? err : "Unknown Error",
+          );
+        }
       };
 
       /**
