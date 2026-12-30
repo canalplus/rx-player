@@ -15,6 +15,7 @@
  */
 
 import type { IMediaKeys } from "../../../compat/browser_compatibility_types.ts";
+import bufferSourceToUint8 from "../../../utils/buffer_source_to_uint8.ts";
 import hashBuffer from "../../../utils/hash_buffer.ts";
 
 /**
@@ -65,14 +66,7 @@ export default {
    * @param {ArrayBufferView | BufferSource} serverCertificate
    */
   set(mediaKeys: IMediaKeys, serverCertificate: ArrayBufferView | BufferSource): void {
-    const formattedServerCertificate: Uint8Array =
-      serverCertificate instanceof Uint8Array
-        ? serverCertificate
-        : new Uint8Array(
-            serverCertificate instanceof ArrayBuffer
-              ? serverCertificate
-              : serverCertificate.buffer,
-          );
+    const formattedServerCertificate: Uint8Array = bufferSourceToUint8(serverCertificate);
     const hash = hashBuffer(formattedServerCertificate);
     serverCertificateHashesMap.set(mediaKeys, {
       hash,
@@ -115,14 +109,7 @@ export default {
     }
     const { hash: oldHash, serverCertificate: oldServerCertificate } =
       serverCertificateHash;
-    const newServerCertificate: Uint8Array =
-      serverCertificate instanceof Uint8Array
-        ? serverCertificate
-        : new Uint8Array(
-            serverCertificate instanceof ArrayBuffer
-              ? serverCertificate
-              : serverCertificate.buffer,
-          );
+    const newServerCertificate: Uint8Array = bufferSourceToUint8(serverCertificate);
     const newHash = hashBuffer(newServerCertificate);
     if (
       newHash !== oldHash ||
