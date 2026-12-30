@@ -175,6 +175,11 @@ export class DummyMediaElement
   /** Abstraction simplifying the mechanism of sending DOM events. */
   private _eventScheduler: EventScheduler;
   /**
+   * Number of "seeking" events scheduled for the current content but not yet
+   * sent.
+   */
+  private _pendingSeekingEvents: number;
+  /**
    * If set, we're currently "freezing" : playback will stall, even
    * if there's decodable and decipherable data in the buffer.
    */
@@ -252,6 +257,7 @@ export class DummyMediaElement
     this.readyState = 0;
     this.seekable = new TimeRangesWithMetadata();
     this.seeking = false;
+    this._pendingSeekingEvents = 0;
 
     this.textTracks = [];
 
@@ -453,6 +459,7 @@ export class DummyMediaElement
     this.error = null;
     this._canAutoPlay = true;
     this.seeking = false;
+    this._pendingSeekingEvents = 0;
     this.readyState = 0;
     this.paused = true;
     this._isFreezing = null;
@@ -588,7 +595,14 @@ export class DummyMediaElement
     this._lastPosition.position = val;
     this._lastPosition.timestamp = getMonotonicTimeStamp();
     this.seeking = true;
-    this._eventScheduler.schedule(this, "seeking", canceller.signal).catch(noop);
+    this._pendingSeekingEvents++;
+    this._eventScheduler
+      .schedule(this, "seeking", canceller.signal)
+      .then(() => {
+        this._pendingSeekingEvents--;
+        this._tick();
+      })
+      .catch(noop);
     this._tick();
   }
 
@@ -1000,7 +1014,7 @@ export class DummyMediaElement
             this._notifyAboutPlaying();
           }
 
-          if (this.seeking) {
+          if (this.seeking && this._pendingSeekingEvents === 0) {
             this.seeking = false;
             this._eventScheduler
               .schedule(this, "timeupdate", canceller.signal)
@@ -1038,7 +1052,7 @@ export class DummyMediaElement
         }
       }
 
-      if (this.seeking) {
+      if (this.seeking && this._pendingSeekingEvents === 0) {
         this.seeking = false;
         if (canceller !== null) {
           this._eventScheduler.schedule(this, "timeupdate", canceller.signal).catch(noop);
