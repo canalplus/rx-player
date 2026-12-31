@@ -472,31 +472,48 @@ export default function launchTestsForContent(manifestInfos, { multithread } = {
         assertLoadedPlayerMode();
       });
       it("should reload without autoplay when the current content is loaded and paused", async function () {
+        console.warn("!!!! STARTING", manifestInfos.url);
         lockLowestBitrates(player);
+        player.addEventListener("playerStateChange", (state) => {
+          console.warn("!!!!!!!!!!!!! RXPLAYER STATE", state, player.getError());
+        });
+        player.addEventListener("warning", (warning) => {
+          console.warn("!!!!!!!!!!!!! RXPLAYER warning", warning, player.getError());
+        });
         player.loadVideo({
           url: manifestInfos.url,
           transport,
         });
+        console.warn("!! 1", player.getPlayerState());
         await waitForLoadedStateAfterLoadVideo(player);
+        console.warn("!! 2", player.getPlayerState());
         player.play();
+        console.warn("!! 3", player.getPlayerState());
         await waitForState(player, "PLAYING", ["BUFFERING", "SEEKING", "RELOADING"]);
+        console.warn("!! 4", player.getPlayerState());
         await sleep(200);
+        console.warn("!! 5", player.getPlayerState());
         player.pause();
+        console.warn("!! 6", player.getPlayerState());
         await waitForState(player, "PAUSED", [
           "PLAYING",
           "BUFFERING",
           "SEEKING",
           "RELOADING",
         ]);
+        console.warn("!! 7", player.getPlayerState());
         player.reload();
+        console.warn("!! 8", player.getPlayerState());
         await waitForState(player, "LOADED", [
           "LOADING",
           "BUFFERING",
           "SEEKING",
           "RELOADING",
         ]);
+        console.warn("!! 9", player.getPlayerState());
 
         assertLoadedPlayerMode();
+        console.warn("!! 10", player.getPlayerState());
       });
       it("should reload with autoplay when the last content was not yet loaded with autoPlay on", async function () {
         lockLowestBitrates(player);
