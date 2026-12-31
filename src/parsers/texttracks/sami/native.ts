@@ -193,7 +193,9 @@ function parseSami(
       }
 
       if (txt === "&nbsp;") {
-        subs[subs.length - 1].end = start;
+        if (subs.length > 0) {
+          subs[subs.length - 1].end = start;
+        }
       } else {
         subs.push({ text: decodeEntities(txt), start: start + timeOffset });
       }
