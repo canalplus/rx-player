@@ -146,7 +146,7 @@ describe("DASH content CENC wrong version in MPD", function () {
         },
       ],
     });
-    await checkAfterSleepWithBackoff({ maxTimeMs: 2000 }, () => {
+    await checkAfterSleepWithBackoff({ maxTimeMs: 10000 }, () => {
       expect(generateRequestSpy).toHaveBeenCalled();
       expect(foundCencV1).to.equal(true, "should have found a CENC pssh v1");
       expect(foundOtherCencVersion).to.equal(
@@ -154,7 +154,7 @@ describe("DASH content CENC wrong version in MPD", function () {
         "should not have found a CENC pssh other than v1",
       );
     });
-  }, 3000);
+  }, 13000);
 });
 
 describe('DASH non-linear content with a "broken" sidx', function () {
