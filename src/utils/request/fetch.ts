@@ -286,6 +286,12 @@ export default function fetchRequest(
       if (cancellation !== null) {
         throw cancellation;
       }
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+      }
+      if (connectionTimeoutId !== undefined) {
+        clearTimeout(connectionTimeoutId);
+      }
       deregisterCancelLstnr();
       if (isTimedOut) {
         log.warn("utils", "Fetch: Request timed out.", {
