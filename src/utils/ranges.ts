@@ -204,12 +204,8 @@ function getBufferedTimeRange(timeRanges: TimeRanges, time: number): IRange | nu
  */
 function getRange(ranges: IRange[], time: number): IRange | null {
   for (let i = ranges.length - 1; i >= 0; i--) {
-    const start = ranges[i].start;
-    if (time >= start) {
-      const end = ranges[i].end;
-      if (time < end) {
-        return ranges[i];
-      }
+    if (isTimeInRange(ranges[i], time)) {
+      return ranges[i];
     }
   }
   return null;
@@ -439,6 +435,21 @@ function findOverlappingRanges(range: IRange, ranges: IRange[]): IRange[] {
   return resultingRanges;
 }
 
+/** Return the intersection of two overlapping ranges. */
+function intersectRange(a: IRange, b: IRange): IRange {
+  return { start: Math.max(a.start, b.start), end: Math.min(a.end, b.end) };
+}
+
+/** Return the intersection of `range` with each overlapping range in `ranges`. */
+function getRangeIntersections(range: IRange, ranges: IRange[]): IRange[] {
+  const intersections: IRange[] = [];
+  const overlappingRanges = findOverlappingRanges(range, ranges);
+  for (let i = 0; i < overlappingRanges.length; i++) {
+    intersections.push(intersectRange(range, overlappingRanges[i]));
+  }
+  return intersections;
+}
+
 /**
  * Returns only the intersection between the two ranges, from the first
  * ranges argument given.
@@ -452,14 +463,8 @@ function keepRangeIntersection(ranges1: IRange[], ranges2: IRange[]): IRange[] {
   for (let i = 0; i < ranges1.length; i++) {
     const range = ranges1[i];
     const overlappingRanges = findOverlappingRanges(range, ranges2);
-    if (overlappingRanges.length > 0) {
-      for (let j = 0; j < overlappingRanges.length; j++) {
-        const overlappingRange = overlappingRanges[j];
-        result.push({
-          start: Math.max(range.start, overlappingRange.start),
-          end: Math.min(range.end, overlappingRange.end),
-        });
-      }
+    for (let j = 0; j < overlappingRanges.length; j++) {
+      result.push(intersectRange(range, overlappingRanges[j]));
     }
   }
   return result;
@@ -498,30 +503,21 @@ function excludeFromRanges(baseRanges: IRange[], rangesToExclude: IRange[]): IRa
   // `rangesToExclude` and remove them.
   for (let i = 0; i < baseRanges.length; i++) {
     const range = baseRanges[i];
-    const intersections: IRange[] = [];
-    const overlappingRanges = findOverlappingRanges(range, rangesToExclude);
-    if (overlappingRanges.length > 0) {
-      for (let j = 0; j < overlappingRanges.length; j++) {
-        const overlappingRange = overlappingRanges[j];
-        intersections.push({
-          start: Math.max(range.start, overlappingRange.start),
-          end: Math.min(range.end, overlappingRange.end),
-        });
-      }
-    }
+    const intersections = getRangeIntersections(range, rangesToExclude);
     if (intersections.length === 0) {
       result.push(range);
-    } else {
-      let lastStart: number = range.start;
-      for (let j = 0; j < intersections.length; j++) {
-        if (intersections[j].start > lastStart) {
-          result.push({ start: lastStart, end: intersections[j].start });
-        }
-        lastStart = intersections[j].end;
+      continue;
+    }
+
+    let lastStart: number = range.start;
+    for (let j = 0; j < intersections.length; j++) {
+      if (intersections[j].start > lastStart) {
+        result.push({ start: lastStart, end: intersections[j].start });
       }
-      if (lastStart < range.end) {
-        result.push({ start: lastStart, end: range.end });
-      }
+      lastStart = intersections[j].end;
+    }
+    if (lastStart < range.end) {
+      result.push({ start: lastStart, end: range.end });
     }
   }
   return result;
