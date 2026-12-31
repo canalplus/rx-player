@@ -279,6 +279,7 @@ const generateSegmentLoader =
                 requestDuration: _args.duration,
               },
             });
+            return;
           }
 
           const dataU8 = data instanceof Uint8Array ? data : new Uint8Array(data);
