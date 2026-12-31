@@ -112,27 +112,7 @@ jobs:
     with: { os: "windows-latest", browser: "edge" }
 
   memory_linux:
-    runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        node-version: [22.x]
-        # See supported Node.js release schedule at https://nodejs.org/en/about/releases/
-
-    steps:
-      - uses: actions/checkout@v4
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node-version }}
-          cache: "npm"
-      # needed for integration & memory tests codecs support
-      - run:
-          sudo add-apt-repository multiverse && sudo apt update && sudo apt install -y
-          ubuntu-restricted-extras
-      - run: npm ci
-      - run: npm run build
-      - run: npm run test:memory
+    uses: ./.github/workflows/memory_tests_base.yml
 
   performance_tests:
     runs-on: ubuntu-latest

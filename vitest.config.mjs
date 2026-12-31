@@ -102,6 +102,7 @@ export default defineConfig({
     watch: false,
     globals: false,
     reporters: "dot",
+    tags: [{ name: "memory-group-1" }, { name: "memory-group-2" }],
     include: [
       // integration tests
       "tests/integration/scenarios/**/*.[jt]s?(x)",

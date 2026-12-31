@@ -121,6 +121,7 @@ describe("Memory tests", () => {
   test(
     "should not have a sensible memory leak after many video quality switches in lazy mode",
     {
+      tags: ["memory-group-1"], // takes time, so isolate it in a separate group
       timeout: 30 * 60 * 1000,
       retry: 2,
     },
@@ -134,6 +135,7 @@ describe("Memory tests", () => {
   test(
     "should not have a sensible memory leak after many video quality switches in reload mode",
     {
+      tags: ["memory-group-2"], // takes time, so isolate it in a separate group
       timeout: 30 * 60 * 1000,
       retry: 2,
     },
@@ -230,7 +232,7 @@ function displayResultAndCheckLimit({ maxMemoryUsage, initialMemory, newMemory }
  * Get JS heap usage before and after doing a lot of video quality switches with
  * the given switchingMode.
  * @param {string} [switchingMode="lazy"]
- * @returns {Object}
+ * @returns {Promise}
  */
 async function runQualitySwitchTest(switchingMode = "lazy") {
   const maxIterations = 1000;
