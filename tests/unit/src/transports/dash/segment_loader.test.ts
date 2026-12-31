@@ -24,7 +24,7 @@ describe("DASH segment loader", () => {
     await loader(
       { baseUrl: "https://example.com/", id: "cdn" },
       createSegmentContext(),
-      { cmcdPayload: undefined },
+      { cmcdPayload: undefined, requestData: undefined },
       new TaskCanceller("test").signal,
       createCallbacks(),
     );
@@ -65,7 +65,7 @@ describe("DASH segment loader", () => {
     const result = await loader(
       { baseUrl: "https://example.com/", id: "cdn" },
       createSegmentContext(),
-      { cmcdPayload: undefined },
+      { cmcdPayload: undefined, requestData: undefined },
       new TaskCanceller("test").signal,
       callbacks,
     );
@@ -96,7 +96,7 @@ describe("DASH segment loader", () => {
     const result = await loader(
       { baseUrl: "https://example.com/", id: "cdn" },
       createSegmentContext(),
-      { cmcdPayload: undefined },
+      { cmcdPayload: undefined, requestData: undefined },
       new TaskCanceller("test").signal,
       callbacks,
     );
@@ -125,7 +125,7 @@ describe("DASH segment loader", () => {
     const result = await loader(
       { baseUrl: "https://example.com/", id: "cdn" },
       createSegmentContext(),
-      { cmcdPayload: undefined },
+      { cmcdPayload: undefined, requestData: undefined },
       new TaskCanceller("test").signal,
       createCallbacks(),
     );
@@ -158,7 +158,7 @@ describe("DASH segment loader", () => {
       loader(
         { baseUrl: "https://example.com/", id: "cdn" },
         createSegmentContext(),
-        { cmcdPayload: undefined },
+        { cmcdPayload: undefined, requestData: undefined },
         new TaskCanceller("test").signal,
         createCallbacks(),
       ),
@@ -179,7 +179,7 @@ describe("DASH segment loader", () => {
       loader(
         { baseUrl: "https://example.com/", id: "cdn" },
         createSegmentContext(),
-        { cmcdPayload: undefined },
+        { cmcdPayload: undefined, requestData: undefined },
         new TaskCanceller("test").signal,
         createCallbacks(),
       ),
@@ -200,7 +200,7 @@ describe("DASH segment loader", () => {
       loader(
         { baseUrl: "https://example.com/", id: "cdn" },
         createSegmentContext(),
-        { cmcdPayload: undefined },
+        { cmcdPayload: undefined, requestData: undefined },
         new TaskCanceller("test").signal,
         createCallbacks(),
       ),
@@ -224,7 +224,7 @@ describe("DASH segment loader", () => {
       loader(
         { baseUrl: "https://example.com/", id: "cdn" },
         createSegmentContext(),
-        { cmcdPayload: undefined },
+        { cmcdPayload: undefined, requestData: undefined },
         new TaskCanceller("test").signal,
         createCallbacks(),
       ),
@@ -246,7 +246,7 @@ describe("DASH segment loader", () => {
     const request = loader(
       { baseUrl: "https://example.com/", id: "cdn" },
       createSegmentContext(),
-      { cmcdPayload: undefined },
+      { cmcdPayload: undefined, requestData: undefined },
       canceller.signal,
       createCallbacks(),
     );
@@ -268,7 +268,7 @@ describe("DASH segment loader", () => {
       loader(
         { baseUrl: "https://example.com/", id: "cdn" },
         createSegmentContext(),
-        { cmcdPayload: undefined },
+        { cmcdPayload: undefined, requestData: undefined },
         new TaskCanceller("test").signal,
         createCallbacks(),
       ),
