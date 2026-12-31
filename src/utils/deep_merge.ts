@@ -36,6 +36,9 @@ export default function deepMerge<T extends Record<string | number | symbol, unk
   const source = sources.shift() as IDeepPartial<T>;
   if (isObject(target) && isObject(source)) {
     for (const key in source) {
+      if (key === "__proto__") {
+        continue; // Avoid prototype pollution
+      }
       if (isObject(source[key])) {
         let newTarget = target[key] as Record<string | number | symbol, unknown>;
         if (newTarget === undefined) {
