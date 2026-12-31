@@ -348,8 +348,6 @@ export default function RepresentationStream<TSegmentDataType>(
         segmentSink.declareInitSegment(initSegmentUniqueId, evt.initializationData);
         pushInitSegment(
           {
-            playbackObserver,
-            bufferGoal,
             content,
             initSegmentUniqueId,
             segment: evt.segment,
@@ -392,8 +390,6 @@ export default function RepresentationStream<TSegmentDataType>(
       const initSegmentUniqueId = initSegmentState.uniqueId;
       pushMediaSegment(
         {
-          playbackObserver,
-          bufferGoal,
           content,
           initSegmentUniqueId,
           parsedSegment: evt,

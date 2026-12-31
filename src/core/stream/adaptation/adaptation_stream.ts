@@ -2,6 +2,7 @@ import config from "../../../config.ts";
 import { formatError } from "../../../errors/index.ts";
 import log from "../../../log.ts";
 import type { IRepresentation } from "../../../manifest/index.ts";
+import type { IReadOnlyPlaybackObserver } from "../../../playback_observer/index.ts";
 import arrayIncludes from "../../../utils/array_includes.ts";
 import { assertUnreachable } from "../../../utils/assert.ts";
 import cancellableSleep from "../../../utils/cancellable_sleep.ts";
@@ -12,6 +13,7 @@ import type { IReadOnlySharedReference } from "../../../utils/reference.ts";
 import SharedReference, { createMappedReference } from "../../../utils/reference.ts";
 import type { CancellationSignal } from "../../../utils/task_canceller.ts";
 import TaskCanceller from "../../../utils/task_canceller.ts";
+import type { SegmentSink } from "../../segment_sinks/index.ts";
 import type {
   IRepresentationsChoice,
   IRepresentationStreamCallbacks,
@@ -19,7 +21,28 @@ import type {
 } from "../representation/index.ts";
 import RepresentationStream from "../representation/index.ts";
 import getRepresentationsSwitchingStrategy from "./get_representations_switch_strategy.ts";
-import type { IAdaptationStreamArguments, IAdaptationStreamCallbacks } from "./types.ts";
+import type {
+  IAdaptationStreamArguments,
+  IAdaptationStreamCallbacks,
+  IAdaptationStreamPlaybackObservation,
+} from "./types.ts";
+
+/**
+ * When the buffer is full, we progressively limit how many seconds of
+ * media we load in advance to try to fit in the available memory.
+ * If the buffer still fills up with this limit, we give up.
+ */
+const MINIMUM_BUFFER_GOAL_LIMIT = 2;
+
+/** Each time the buffer is full, we try buffering 30% less data in advance. */
+const BUFFER_GOAL_REDUCTION_FACTOR = 0.7;
+
+/**
+ * When the buffer is full and the application set `wantedBufferAhead` to
+ * `Infinity`, we need a finite buffer goal to start reducing it. We chose
+ * an arbitrarily high value of 5 minutes, expressed here in seconds.
+ */
+const INFINITE_BUFFER_GOAL_FALLBACK = 5 * 60;
 
 /**
  * Create new `AdaptationStream` whose task will be to download the media data
@@ -72,14 +95,14 @@ export default function AdaptationStream(
   adapStreamCanceller.linkToSignal(parentCancelSignal);
 
   /**
-   * The buffer goal ratio base itself on the value given by `wantedBufferAhead`
-   * to determine a more dynamic buffer goal for a given Representation.
-   *
-   * It can help in cases such as : the current browser has issues with
-   * buffering and tells us that we should try to bufferize less data :
+   * When the browser throws a `QuotaExceededError`, we limit how many seconds
+   * we load in advance for the corresponding Representation:
    * https://developers.google.com/web/updates/2017/10/quotaexceedederror
+   *
+   * We keep that limit in seconds so that if the application later asks for
+   * less through `wantedBufferAhead`, we don't reduce that value further.
    */
-  const bufferGoalRatioMap: Map<string, number> = new Map();
+  const maximumBufferGoalMap: Map<string, number> = new Map();
 
   /**
    * Emit the currently chosen `Representation`.
@@ -436,12 +459,11 @@ export default function AdaptationStream(
     );
     terminatingCanceller.linkToSignal(globalCancelSignal);
 
-    /** Actually built buffer size, in seconds. */
+    /** How many seconds of media we want to load ahead for this Representation. */
     const bufferGoal = createMappedReference(
       wantedBufferAhead,
-      (prev) => {
-        return getBufferGoal(representation, prev);
-      },
+      (wanted) =>
+        Math.min(wanted, maximumBufferGoalMap.get(representation.id) ?? Infinity),
       terminatingCanceller.signal,
     );
 
@@ -477,20 +499,32 @@ export default function AdaptationStream(
 
             representationBitrate: representation.bitrate,
           });
-          const wba = wantedBufferAhead.getValue();
-          const lastBufferGoalRatio = bufferGoalRatioMap.get(representation.id) ?? 1;
-          // 70%, 49%, 34.3%, 24%, 16.81%, 11.76%, 8.24% and 5.76%
-          const newBufferGoalRatio = lastBufferGoalRatio * 0.7;
-          bufferGoalRatioMap.set(representation.id, newBufferGoalRatio);
-          if (newBufferGoalRatio <= 0.05 || getBufferGoal(representation, wba) <= 2) {
+          if (terminatingCanceller.isUsed()) {
+            return;
+          }
+          const previousLimit = maximumBufferGoalMap.get(representation.id) ?? Infinity;
+          const lastBufferGoal = bufferGoal.getValue();
+          if (previousLimit <= MINIMUM_BUFFER_GOAL_LIMIT || isNaN(lastBufferGoal)) {
             representationStreamCallbacks.error(formattedError);
             return;
           }
+          const baseGoal =
+            lastBufferGoal === Infinity ? INFINITE_BUFFER_GOAL_FALLBACK : lastBufferGoal;
+          maximumBufferGoalMap.set(
+            representation.id,
+            Math.max(MINIMUM_BUFFER_GOAL_LIMIT, baseGoal * BUFFER_GOAL_REDUCTION_FACTOR),
+          );
 
-          // We wait 4 seconds to let the situation evolve by itself before
-          // retrying loading segments with a lower buffer goal
-          // If the `RepresentationStream` was terminating anyway, just exits
-          cancellableSleep(4000, terminatingCanceller.signal)
+          // Make room, then wait 2 seconds to let the playhead advance before
+          // loading segments again. The new `RepresentationStream` will
+          // request the segment whose push failed if it's still needed.
+          freeBufferAroundPosition(
+            playbackObserver,
+            segmentSink,
+            lastBufferGoal,
+            terminatingCanceller.signal,
+          )
+            .then(() => cancellableSleep(2000, terminatingCanceller.signal))
             .then(() => {
               if (terminatingCanceller.isUsed()) {
                 return;
@@ -569,29 +603,6 @@ export default function AdaptationStream(
       terminatingCanceller.signal,
     );
   }
-
-  /**
-   * Returns how much media data should be pre-buffered for this
-   * `Representation`, according to the `wantedBufferAhead` setting and previous
-   * issues encountered with that `Representation`.
-   * @param {Object} representation - The `Representation` you want to buffer.
-   * @param {number} wba - The value of `wantedBufferAhead` set by the user.
-   * @returns {number}
-   */
-  function getBufferGoal(representation: IRepresentation, wba: number): number {
-    const oldBufferGoalRatio = bufferGoalRatioMap.get(representation.id);
-    const bufferGoalRatio = oldBufferGoalRatio !== undefined ? oldBufferGoalRatio : 1;
-    if (oldBufferGoalRatio === undefined) {
-      bufferGoalRatioMap.set(representation.id, bufferGoalRatio);
-    }
-    if (bufferGoalRatio < 1 && wba === Infinity) {
-      // When `wba` is equal to `Infinity`, dividing it will still make it equal
-      // to `Infinity`. To make the `bufferGoalRatio` still have an effect, we
-      // just starts from a `wba` set to the high value of 5 minutes.
-      return 5 * 60 * bufferGoalRatio;
-    }
-    return wba * bufferGoalRatio;
-  }
 }
 
 /**
@@ -620,4 +631,52 @@ function getRepresentationList(
   return availableRepresentations.filter(
     (r) => arrayIncludes(authorizedRepIds, r.id) && r.isPlayable() !== false,
   );
+}
+
+/**
+ * After a `BUFFER_FULL_ERROR`, remove buffered data far from the current
+ * position to make room.
+ *
+ * Removal errors are only logged: loading restarts anyway.
+ * @param {Object} playbackObserver - Gives the current position.
+ * @param {Object} segmentSink - The `SegmentSink` which is full.
+ * @param {number} bufferGoal - Buffer goal, in seconds, of the
+ * `RepresentationStream` which received the error.
+ * @param {Object} cancelSignal - Cancellation signal for the buffer cleanup.
+ * @returns {Promise}
+ */
+async function freeBufferAroundPosition(
+  playbackObserver: IReadOnlyPlaybackObserver<IAdaptationStreamPlaybackObservation>,
+  segmentSink: SegmentSink,
+  bufferGoal: number,
+  cancelSignal: CancellationSignal,
+): Promise<void> {
+  const currentPos = playbackObserver.getReference().getValue().position.getWanted();
+  const start = Math.max(currentPos - 5, 0);
+  const end = currentPos + bufferGoal + 12;
+  log.warn("Stream", "Freeing buffer after BUFFER_FULL_ERROR", {
+    bufferType: segmentSink.bufferType,
+    start,
+    end,
+  });
+  try {
+    if (cancelSignal.isCancelled()) {
+      return;
+    }
+    if (start > 0) {
+      await segmentSink.removeBuffer(0, start);
+      if (cancelSignal.isCancelled()) {
+        return;
+      }
+    }
+    if (end < Number.MAX_VALUE) {
+      await segmentSink.removeBuffer(end, Number.MAX_VALUE);
+    }
+  } catch (err) {
+    log.warn(
+      "Stream",
+      "Could not free buffer after BUFFER_FULL_ERROR",
+      err instanceof Error ? err : null,
+    );
+  }
 }

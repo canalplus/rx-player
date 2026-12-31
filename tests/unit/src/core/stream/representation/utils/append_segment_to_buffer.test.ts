@@ -4,10 +4,8 @@ import type {
   IPushChunkInfos,
   SegmentSink,
 } from "../../../../../../../src/core/segment_sinks/index.ts";
-import type { IRepresentationStreamPlaybackObservation } from "../../../../../../../src/core/stream/representation/types.ts";
 import appendSegmentToBuffer from "../../../../../../../src/core/stream/representation/utils/append_segment_to_buffer.ts";
 import { MediaError, SourceBufferError } from "../../../../../../../src/errors/index.ts";
-import SharedReference from "../../../../../../../src/utils/reference.ts";
 import TaskCanceller, {
   CancellationError,
 } from "../../../../../../../src/utils/task_canceller.ts";
@@ -17,10 +15,6 @@ import {
   DummyPeriod,
   createSegment,
 } from "../../../../../mocks/manifest.ts";
-import {
-  makeReadyOnlyPlaybackObserver,
-  DummyObservationPosition,
-} from "../../../../../mocks/playback_observer.ts";
 import { DummySegmentSink } from "../../../../../mocks/segment_sinks.ts";
 
 vi.mock("../../../../../../../src/log", () => ({
@@ -29,32 +23,15 @@ vi.mock("../../../../../../../src/log", () => ({
     warn: vi.fn(),
   },
 }));
-vi.mock("../../../../../../../src/utils/sleep", () => ({
-  default: vi.fn(() => Promise.resolve()),
-}));
 
 describe("appendSegmentToBuffer", () => {
-  const mockedPlaybackObserver =
-    makeReadyOnlyPlaybackObserver<IRepresentationStreamPlaybackObservation>({
-      position: new DummyObservationPosition({
-        getWanted: vi.fn(() => 10),
-      }),
-      paused: {
-        last: false,
-        pending: undefined,
-      },
-      speed: 1,
-      canStream: true,
-    });
   let mockDataInfos: IPushChunkInfos<unknown> & { inventoryInfos: IInsertedChunkInfos };
-  let mockBufferGoal: SharedReference<number>;
   let mockTaskCanceller: TaskCanceller;
   const mockPushChunk = vi.fn();
   const mockRemoveBuffer = vi.fn();
   let mockSegmentSink: SegmentSink;
 
   beforeEach(() => {
-    mockBufferGoal = new SharedReference(30);
     mockTaskCanceller = new TaskCanceller("test canceller");
 
     mockPushChunk.mockImplementation(() => Promise.resolve([{ start: 0, end: 10 }]));
@@ -89,19 +66,15 @@ describe("appendSegmentToBuffer", () => {
   });
 
   afterEach(() => {
-    mockBufferGoal.finish();
     mockTaskCanceller.cancel("test end");
-    mockedPlaybackObserver.reset();
     vi.resetAllMocks();
   });
 
   describe("successful append", () => {
     it("should push chunk successfully on first try", async () => {
       const result = await appendSegmentToBuffer(
-        mockedPlaybackObserver.observer,
         mockSegmentSink,
         mockDataInfos,
-        mockBufferGoal,
         mockTaskCanceller.signal,
       );
 
@@ -112,135 +85,45 @@ describe("appendSegmentToBuffer", () => {
   });
 
   describe("buffer full error handling", () => {
-    it("should run garbage collector and retry on buffer full error", async () => {
+    it("should throw BUFFER_FULL_ERROR without removing data nor retrying", async () => {
       const bufferFullError = new SourceBufferError(
         "BUFFER_FULL",
         "Buffer is full",
         true,
       );
-
-      mockPushChunk
-        .mockRejectedValueOnce(bufferFullError)
-        .mockResolvedValueOnce([{ start: 0, end: 10 }]);
-
-      const result = await appendSegmentToBuffer(
-        mockedPlaybackObserver.observer,
-        mockSegmentSink,
-        mockDataInfos,
-        mockBufferGoal,
-        mockTaskCanceller.signal,
-      );
-
-      expect(mockPushChunk).toHaveBeenCalledTimes(2);
-      expect(mockRemoveBuffer).toHaveBeenCalledTimes(2);
-      expect(result).toEqual([{ start: 0, end: 10 }]);
-    });
-
-    it("should remove buffer before current position (start)", async () => {
-      const bufferFullError = new SourceBufferError(
-        "BUFFER_FULL",
-        "Buffer is full",
-        true,
-      );
-
-      mockPushChunk
-        .mockRejectedValueOnce(bufferFullError)
-        .mockResolvedValueOnce([{ start: 0, end: 10 }]);
-
-      await appendSegmentToBuffer(
-        mockedPlaybackObserver.observer,
-        mockSegmentSink,
-        mockDataInfos,
-        mockBufferGoal,
-        mockTaskCanceller.signal,
-      );
-
-      // Should remove from 0 to (currentPos - 5) = 5
-      expect(mockRemoveBuffer).toHaveBeenCalledWith(0, 5);
-    });
-
-    it("should remove buffer after buffer goal (end)", async () => {
-      const bufferFullError = new SourceBufferError(
-        "BUFFER_FULL",
-        "Buffer is full",
-        true,
-      );
-
-      mockPushChunk
-        .mockRejectedValueOnce(bufferFullError)
-        .mockResolvedValueOnce([{ start: 0, end: 10 }]);
-
-      mockBufferGoal.setValue(30);
-
-      await appendSegmentToBuffer(
-        mockedPlaybackObserver.observer,
-        mockSegmentSink,
-        mockDataInfos,
-        mockBufferGoal,
-        mockTaskCanceller.signal,
-      );
-
-      // Should remove from (currentPos + bufferGoal + 12) = 52 to MAX_VALUE
-      expect(mockRemoveBuffer).toHaveBeenCalledWith(52, Number.MAX_VALUE);
-    });
-
-    it("should not remove start buffer when position is < 5", async () => {
-      const bufferFullError = new SourceBufferError(
-        "BUFFER_FULL",
-        "Buffer is full",
-        true,
-      );
-
-      mockPushChunk
-        .mockRejectedValueOnce(bufferFullError)
-        .mockResolvedValueOnce([{ start: 0, end: 10 }]);
-
-      mockedPlaybackObserver.emit({
-        position: new DummyObservationPosition({
-          getWanted: vi.fn(() => 3),
-        }),
-        paused: {
-          last: false,
-          pending: undefined,
-        },
-        speed: 1,
-        canStream: true,
-      });
-      await appendSegmentToBuffer(
-        mockedPlaybackObserver.observer,
-        mockSegmentSink,
-        mockDataInfos,
-        mockBufferGoal,
-        mockTaskCanceller.signal,
-      );
-      expect(mockRemoveBuffer).toHaveBeenCalledWith(45, Number.MAX_VALUE);
-
-      // Should only be called once for the end buffer
-      expect(mockRemoveBuffer).toHaveBeenCalledTimes(1);
-    });
-
-    it("should throw BUFFER_FULL_ERROR if retry fails", async () => {
-      const bufferFullError = new SourceBufferError(
-        "BUFFER_FULL",
-        "Buffer is full",
-        true,
-      );
-
-      const retryError = new Error("Retry failed");
-
-      mockPushChunk
-        .mockRejectedValueOnce(bufferFullError)
-        .mockRejectedValueOnce(retryError);
+      mockPushChunk.mockRejectedValueOnce(bufferFullError);
 
       await expect(
-        appendSegmentToBuffer(
-          mockedPlaybackObserver.observer,
-          mockSegmentSink,
-          mockDataInfos,
-          mockBufferGoal,
-          mockTaskCanceller.signal,
-        ),
-      ).rejects.toThrow("BUFFER_FULL_ERROR");
+        appendSegmentToBuffer(mockSegmentSink, mockDataInfos, mockTaskCanceller.signal),
+      ).rejects.toThrow(
+        new MediaError("BUFFER_FULL_ERROR", "BUFFER_FULL: Buffer is full", {
+          tracks: [
+            {
+              type: "video",
+              track: {
+                id: "test-adaptation",
+                representations: [],
+              },
+            },
+          ],
+        }),
+      );
+      expect(mockPushChunk).toHaveBeenCalledTimes(1);
+      expect(mockRemoveBuffer).not.toHaveBeenCalled();
+    });
+
+    it("should throw CancellationError on a full buffer if cancelled", async () => {
+      const bufferFullError = new SourceBufferError(
+        "BUFFER_FULL",
+        "Buffer is full",
+        true,
+      );
+      mockPushChunk.mockRejectedValueOnce(bufferFullError);
+      mockTaskCanceller.cancel("test cancellation");
+
+      await expect(
+        appendSegmentToBuffer(mockSegmentSink, mockDataInfos, mockTaskCanceller.signal),
+      ).rejects.toThrow(CancellationError);
     });
   });
 
@@ -249,13 +132,7 @@ describe("appendSegmentToBuffer", () => {
       const error = new SourceBufferError("SOME_ERROR", "Some error", false);
       mockPushChunk.mockRejectedValueOnce(error);
       await expect(
-        appendSegmentToBuffer(
-          mockedPlaybackObserver.observer,
-          mockSegmentSink,
-          mockDataInfos,
-          mockBufferGoal,
-          mockTaskCanceller.signal,
-        ),
+        appendSegmentToBuffer(mockSegmentSink, mockDataInfos, mockTaskCanceller.signal),
       ).rejects.toThrow(
         new MediaError("BUFFER_APPEND_ERROR", "SOME_ERROR: Some error", {
           tracks: [
@@ -276,13 +153,7 @@ describe("appendSegmentToBuffer", () => {
       mockPushChunk.mockRejectedValueOnce(error);
 
       await expect(
-        appendSegmentToBuffer(
-          mockedPlaybackObserver.observer,
-          mockSegmentSink,
-          mockDataInfos,
-          mockBufferGoal,
-          mockTaskCanceller.signal,
-        ),
+        appendSegmentToBuffer(mockSegmentSink, mockDataInfos, mockTaskCanceller.signal),
       ).rejects.toThrow(MediaError);
     });
 
@@ -290,76 +161,19 @@ describe("appendSegmentToBuffer", () => {
       mockPushChunk.mockRejectedValueOnce("string error");
 
       await expect(
-        appendSegmentToBuffer(
-          mockedPlaybackObserver.observer,
-          mockSegmentSink,
-          mockDataInfos,
-          mockBufferGoal,
-          mockTaskCanceller.signal,
-        ),
+        appendSegmentToBuffer(mockSegmentSink, mockDataInfos, mockTaskCanceller.signal),
       ).rejects.toThrow(MediaError);
     });
   });
 
   describe("cancellation handling", () => {
-    it("should throw CancellationError on initial pushChunk if cancelled", async () => {
+    it("should throw CancellationError on pushChunk if cancelled", async () => {
       const cancellationError = new CancellationError("Test", "test");
       mockTaskCanceller.cancel("test cancellation");
       mockPushChunk.mockRejectedValueOnce(cancellationError);
 
       await expect(
-        appendSegmentToBuffer(
-          mockedPlaybackObserver.observer,
-          mockSegmentSink,
-          mockDataInfos,
-          mockBufferGoal,
-          mockTaskCanceller.signal,
-        ),
-      ).rejects.toThrow(CancellationError);
-    });
-
-    it("should throw CancellationError during retry if cancelled", async () => {
-      const bufferFullError = new SourceBufferError(
-        "BUFFER_FULL",
-        "Buffer is full",
-        true,
-      );
-
-      mockPushChunk.mockRejectedValueOnce(bufferFullError);
-      mockTaskCanceller.cancel("test 523");
-
-      await expect(
-        appendSegmentToBuffer(
-          mockedPlaybackObserver.observer,
-          mockSegmentSink,
-          mockDataInfos,
-          mockBufferGoal,
-          mockTaskCanceller.signal,
-        ),
-      ).rejects.toThrow(CancellationError);
-    });
-
-    it("should throw CancellationError if retry pushChunk is cancelled", async () => {
-      const bufferFullError = new SourceBufferError(
-        "BUFFER_FULL",
-        "Buffer is full",
-        true,
-      );
-
-      const cancellationError = new CancellationError("Test", "test");
-
-      mockPushChunk
-        .mockRejectedValueOnce(bufferFullError)
-        .mockRejectedValueOnce(cancellationError);
-
-      await expect(
-        appendSegmentToBuffer(
-          mockedPlaybackObserver.observer,
-          mockSegmentSink,
-          mockDataInfos,
-          mockBufferGoal,
-          mockTaskCanceller.signal,
-        ),
+        appendSegmentToBuffer(mockSegmentSink, mockDataInfos, mockTaskCanceller.signal),
       ).rejects.toThrow(CancellationError);
     });
   });

@@ -1,7 +1,6 @@
 import type { Mock } from "vitest";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { type SegmentSink } from "../../../../../../../src/core/segment_sinks/index.ts";
-import type { IRepresentationStreamPlaybackObservation } from "../../../../../../../src/core/stream/representation/types.ts";
 import type appendSegmentToBuffer from "../../../../../../../src/core/stream/representation/utils/append_segment_to_buffer.ts";
 import pushInitSegment from "../../../../../../../src/core/stream/representation/utils/push_init_segment.ts";
 import {
@@ -12,7 +11,6 @@ import {
 } from "../../../../../../../src/manifest/classes/index.ts";
 import type Manifest from "../../../../../../../src/manifest/classes/index.ts";
 import type { IRange } from "../../../../../../../src/utils/ranges.ts";
-import SharedReference from "../../../../../../../src/utils/reference.ts";
 import TaskCanceller from "../../../../../../../src/utils/task_canceller.ts";
 import {
   DummyAdaptation,
@@ -21,10 +19,6 @@ import {
   DummyRepresentation,
   createSegment,
 } from "../../../../../mocks/manifest.ts";
-import {
-  makeReadyOnlyPlaybackObserver,
-  DummyObservationPosition,
-} from "../../../../../mocks/playback_observer.ts";
 import { DummySegmentSink } from "../../../../../mocks/segment_sinks.ts";
 
 const mockAppendSegmentToBuffer = vi.hoisted((): Mock<typeof appendSegmentToBuffer> =>
@@ -38,20 +32,7 @@ vi.mock(
 );
 
 describe("pushInitSegment", () => {
-  const mockedPlaybackObserver =
-    makeReadyOnlyPlaybackObserver<IRepresentationStreamPlaybackObservation>({
-      position: new DummyObservationPosition({
-        getWanted: vi.fn(() => 10),
-      }),
-      paused: {
-        last: false,
-        pending: undefined,
-      },
-      speed: 1,
-      canStream: true,
-    });
   let mockSegmentSink: SegmentSink;
-  let mockBufferGoal: SharedReference<number>;
   let mockCanceller: TaskCanceller;
   let mockContent: {
     adaptation: Adaptation;
@@ -65,7 +46,6 @@ describe("pushInitSegment", () => {
     vi.resetAllMocks();
 
     mockSegmentSink = new DummySegmentSink();
-    mockBufferGoal = new SharedReference<number>(30);
     mockCanceller = new TaskCanceller("pushInitSegment tests");
     mockContent = {
       adaptation: new DummyAdaptation({ id: "adaptation-1" }),
@@ -87,9 +67,7 @@ describe("pushInitSegment", () => {
   });
 
   afterEach(() => {
-    mockBufferGoal.finish();
     mockCanceller.cancel("test end");
-    mockedPlaybackObserver.reset();
     vi.resetModules();
   });
 
@@ -105,13 +83,11 @@ describe("pushInitSegment", () => {
 
     await pushInitSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
         content: mockContent,
         initSegmentUniqueId,
         segmentData: null,
         segment: mockSegment,
         segmentSink: mockSegmentSink,
-        bufferGoal: mockBufferGoal,
       },
       mockCanceller.signal,
     );
@@ -119,12 +95,10 @@ describe("pushInitSegment", () => {
     expect(mockAppendSegmentToBuffer).toHaveBeenCalledTimes(1);
 
     const callArgs = mockAppendSegmentToBuffer.mock.calls[0];
-    expect(callArgs[0]).toBe(mockedPlaybackObserver.observer);
-    expect(callArgs[1]).toBe(mockSegmentSink);
-    expect(callArgs[3]).toBe(mockBufferGoal);
-    expect(callArgs[4]).toBe(mockCanceller.signal);
+    expect(callArgs[0]).toBe(mockSegmentSink);
+    expect(callArgs[2]).toBe(mockCanceller.signal);
 
-    const { data, inventoryInfos } = callArgs[2];
+    const { data, inventoryInfos } = callArgs[1];
     expect(data).toEqual({
       initSegmentUniqueId,
       chunk: null,
@@ -151,13 +125,11 @@ describe("pushInitSegment", () => {
 
     const result = await pushInitSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
         content: mockContent,
         initSegmentUniqueId: "init-456",
         segmentData: null,
         segment: mockSegment,
         segmentSink: mockSegmentSink,
-        bufferGoal: mockBufferGoal,
       },
       mockCanceller.signal,
     );
@@ -178,13 +150,11 @@ describe("pushInitSegment", () => {
 
     await pushInitSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
         content: mockContent,
         initSegmentUniqueId: "init-789",
         segmentData: null,
         segment: mockSegment,
         segmentSink: mockSegmentSink,
-        bufferGoal: mockBufferGoal,
       },
       mockCanceller.signal,
     );
@@ -197,18 +167,16 @@ describe("pushInitSegment", () => {
 
     await pushInitSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
         content: mockContent,
         initSegmentUniqueId: "init-abc",
         segmentData: { someData: "value" },
         segment: mockSegment,
         segmentSink: mockSegmentSink,
-        bufferGoal: mockBufferGoal,
       },
       mockCanceller.signal,
     );
 
-    const { data } = mockAppendSegmentToBuffer.mock.calls[0][2];
+    const { data } = mockAppendSegmentToBuffer.mock.calls[0][1];
     expect(data.chunk).toBeNull();
   });
 
@@ -217,18 +185,16 @@ describe("pushInitSegment", () => {
 
     await pushInitSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
         content: mockContent,
         initSegmentUniqueId: "init-def",
         segmentData: null,
         segment: mockSegment,
         segmentSink: mockSegmentSink,
-        bufferGoal: mockBufferGoal,
       },
       mockCanceller.signal,
     );
 
-    const { data } = mockAppendSegmentToBuffer.mock.calls[0][2];
+    const { data } = mockAppendSegmentToBuffer.mock.calls[0][1];
     expect(data.timestampOffset).toBe(0);
   });
 
@@ -237,18 +203,16 @@ describe("pushInitSegment", () => {
 
     await pushInitSegment(
       {
-        playbackObserver: mockedPlaybackObserver.observer,
         content: mockContent,
         initSegmentUniqueId: "init-ghi",
         segmentData: null,
         segment: mockSegment,
         segmentSink: mockSegmentSink,
-        bufferGoal: mockBufferGoal,
       },
       mockCanceller.signal,
     );
 
-    const { data } = mockAppendSegmentToBuffer.mock.calls[0][2];
+    const { data } = mockAppendSegmentToBuffer.mock.calls[0][1];
     expect(data.appendWindow).toEqual([undefined, undefined]);
   });
 });

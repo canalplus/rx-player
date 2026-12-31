@@ -22,16 +22,11 @@ import type {
   IPeriod,
   IRepresentation,
 } from "../../../../manifest/index.ts";
-import type { IReadOnlyPlaybackObserver } from "../../../../playback_observer/index.ts";
 import type { ISegmentParserParsedMediaChunk } from "../../../../transports/index.ts";
 import objectAssign from "../../../../utils/object_assign.ts";
-import type { IReadOnlySharedReference } from "../../../../utils/reference.ts";
 import type { CancellationSignal } from "../../../../utils/task_canceller.ts";
 import type { SegmentSink } from "../../../segment_sinks/index.ts";
-import type {
-  IRepresentationStreamPlaybackObservation,
-  IStreamEventAddedSegmentPayload,
-} from "../types.ts";
+import type { IStreamEventAddedSegmentPayload } from "../types.ts";
 import appendSegmentToBuffer from "./append_segment_to_buffer.ts";
 
 /**
@@ -42,22 +37,18 @@ import appendSegmentToBuffer from "./append_segment_to_buffer.ts";
  */
 export default async function pushMediaSegment<T>(
   {
-    playbackObserver,
-    bufferGoal,
     content,
     initSegmentUniqueId,
     parsedSegment,
     segment,
     segmentSink,
   }: {
-    playbackObserver: IReadOnlyPlaybackObserver<IRepresentationStreamPlaybackObservation>;
     content: {
       adaptation: IAdaptation;
       manifest: IManifest;
       period: IPeriod;
       representation: IRepresentation;
     };
-    bufferGoal: IReadOnlySharedReference<number>;
     initSegmentUniqueId: string | null;
     parsedSegment: ISegmentParserParsedMediaChunk<T>;
     segment: ISegment;
@@ -106,10 +97,8 @@ export default async function pushMediaSegment<T>(
     content,
   );
   const buffered = await appendSegmentToBuffer(
-    playbackObserver,
     segmentSink,
     { data, inventoryInfos },
-    bufferGoal,
     cancelSignal,
   );
   return { content, segment, buffered };
