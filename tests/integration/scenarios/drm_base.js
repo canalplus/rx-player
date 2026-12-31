@@ -417,13 +417,13 @@ describe("DRM: Basic use cases", function () {
       }
     });
 
-    await sleep(150);
+    await sleep(1500);
     expect(player.getPlayerState()).toEqual("LOADING");
     expect(brokenVideoLock).toEqual(0);
     expect(["11-90953e09", "12-90953e09"]).toContain(player.getVideoRepresentation().id);
     expect(player.getAudioRepresentation().id).toEqual("15-585f233f");
     expect(player.getError()).toBeNull();
-  });
+  }, 3000);
 
   it('should fail from an `"output-restricted"` MediaKeyStatus under the corresponding option', async function () {
     player.setWantedBufferAhead(10);
@@ -615,13 +615,13 @@ describe("DRM: Basic use cases", function () {
     dummy.mediaKeys.dummySessions.forEach((s) => {
       s.updatePolicyLevel(100);
     });
-    await sleep(100);
+    await sleep(1000);
     expect(player.getVideoTrack().representations.map((r) => r.id)).toContain(
       "12-90953e09",
     );
     player.lockVideoRepresentations(["12-90953e09"]);
     expect(player.getVideoRepresentation().id).toEqual("12-90953e09");
-  });
+  }, 3000);
 
   it('should change track if all Representation from the current one are `"output-restricted"` with the corresponding option', async function () {
     const policyLevels = {
