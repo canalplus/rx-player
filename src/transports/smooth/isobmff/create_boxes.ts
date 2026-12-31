@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { MAX_32_BIT_INT } from "../../../parsers/containers/isobmff/constants.ts";
 import { createBox } from "../../../parsers/containers/isobmff/index.ts";
 import {
   be2toi,
@@ -240,11 +241,21 @@ function createTREXBox(trackId: number): Uint8Array {
 }
 
 /**
- * @param {Number} length
+ * @param {Number} length - Total size in bytes, including the header.
  * @returns {Uint8Array}
  */
 function createFreeBox(length: number): Uint8Array {
-  return createBox("free", new Uint8Array(length - 8));
+  if (length <= MAX_32_BIT_INT) {
+    return createBox("free", new Uint8Array(length - 8));
+  }
+
+  // Write the 16-byte header ourselves. For the first 8 sizes above the
+  // limit, createBox would still use an 8-byte header for this payload.
+  const box = new Uint8Array(length);
+  box.set(itobe4(1), 0);
+  box.set(strToUtf8("free"), 4);
+  box.set(itobe8(length), 8);
+  return box;
 }
 
 /**

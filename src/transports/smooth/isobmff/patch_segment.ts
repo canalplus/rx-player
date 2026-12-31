@@ -111,10 +111,19 @@ export default function patchSegment(
     throw new Error("Smooth: Invalid ISOBMFF given");
   }
 
-  if (canPatchISOBMFFSegment() && (newMoofSizeDiff === 0 || newMoofSizeDiff <= -8)) {
-    // patch trun data_offset
-    const mdatContentOffset = oldMdatOffset[1];
-    newMoof.set(itobe4(mdatContentOffset), indexOfTrunDataOffsetInMoof);
+  // trun.data_offset is signed. If the gap makes it too large, remove the gap.
+  const maxDataOffset = 0x7fffffff;
+  const patchInPlace =
+    canPatchISOBMFFSegment() &&
+    oldMdatOffset[1] <= maxDataOffset &&
+    (newMoofSizeDiff === 0 || newMoofSizeDiff <= -8);
+  const mdatContentOffset = oldMdatOffset[1] + (patchInPlace ? 0 : newMoofSizeDiff);
+  if (mdatContentOffset < -0x80000000 || mdatContentOffset > maxDataOffset) {
+    throw new Error("Smooth: trun data offset out of range");
+  }
+  newMoof.set(itobe4(mdatContentOffset), indexOfTrunDataOffsetInMoof);
+
+  if (patchInPlace) {
     segment.set(newMoof, oldMoofOffsets[0]);
 
     // add "free" box for the remaining space
@@ -124,10 +133,6 @@ export default function patchSegment(
 
     return segment;
   } else {
-    // patch trun data_offset
-    const mdatContentOffset = oldMdatOffset[1] + newMoofSizeDiff;
-    newMoof.set(itobe4(mdatContentOffset), indexOfTrunDataOffsetInMoof);
-
     const newSegment = new Uint8Array(segment.length + newMoofSizeDiff);
     const beforeMoof = segment.subarray(0, oldMoofOffsets[0]);
     const afterMoof = segment.subarray(oldMoofOffsets[2], segment.length);
