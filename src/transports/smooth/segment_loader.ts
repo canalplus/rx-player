@@ -282,7 +282,12 @@ const generateSegmentLoader =
           }
 
           const dataU8 = data instanceof Uint8Array ? data : new Uint8Array(data);
-          checkISOBMFFIntegrity(dataU8, context.segment.isInit);
+          try {
+            checkISOBMFFIntegrity(dataU8, context.segment.isInit);
+          } catch (err) {
+            rej(err);
+            return;
+          }
           res({
             resultType: "segment-loaded" as const,
             resultData: {
