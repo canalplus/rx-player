@@ -273,7 +273,7 @@ async function runQualitySwitchTest(switchingMode = "lazy") {
       switchingMode,
     });
     await sleep(500);
-    await waitForQuality(player, repId);
+    await waitForQuality(player, repId, iterationIdx);
   }
   await sleep(5000);
   window.gc();
@@ -282,24 +282,28 @@ async function runQualitySwitchTest(switchingMode = "lazy") {
   return { newMemory, initialMemory };
 }
 
-function waitForQuality(player, repId) {
+function waitForQuality(player, repId, iterationIdx) {
   return new Promise((resolve, reject) => {
+    const removeListeners = () => {
+      player.removeEventListener("videoRepresentationChange", reCheck);
+      player.removeEventListener("playerStateChange", reCheck);
+    };
     const reCheck = () => {
       if (player.getVideoRepresentation()?.id === repId && player.isContentLoaded()) {
-        player.removeEventListener("videoRepresentationChange", reCheck);
-        player.removeEventListener("playerStateChange", reCheck);
+        removeListeners();
         resolve();
       } else {
         const err = player.getError();
         if (err !== null) {
+          removeListeners();
           reject(
             `RxPlayer failed on iteration ${iterationIdx} with an error: ${err.toString()}`,
           );
         }
       }
     };
-    reCheck();
     player.addEventListener("videoRepresentationChange", reCheck);
     player.addEventListener("playerStateChange", reCheck);
+    reCheck();
   });
 }
