@@ -459,4 +459,11 @@ export interface IParsedManifest {
    * Here only the `baseUrl` allows to construct the URL.
    */
   refreshUrls: ICdnMetadata[];
+  /**
+   * Manifests can have a reference to another Manifest that should be played
+   * once the previous one is finished.
+   * If that's the case, `chainedManifests` is set to the wanted Manifests' URL,
+   * by order of preference.
+   */
+  chainedManifests: string[] | null;
 }
