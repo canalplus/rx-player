@@ -273,7 +273,7 @@ function toUint8Array(
   } else if (input instanceof ArrayBuffer) {
     return new Uint8Array(input);
   } else {
-    return new Uint8Array(input.buffer);
+    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
   }
 }
 
