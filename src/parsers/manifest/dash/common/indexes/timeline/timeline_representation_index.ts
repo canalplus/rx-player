@@ -95,9 +95,11 @@ export interface ITimelineIndex {
   /** Number associated to the last segment in this index. */
   endNumber?: number | undefined;
   /**
-   * Every segments defined in this index.
-   * `null` at the beginning as this property is parsed lazily (only when first
-   * needed) for performances reasons.
+   * Mutable array of read-only timeline entries describing the segments
+   * announced for this Representation. The index uses these entries to
+   * determine segment timing, numbering and availability.
+   *
+   * `null` until first needed when the timeline is parsed lazily.
    *
    * /!\ Please note that this structure should follow the exact same structure
    * than a SegmentTimeline element in the corresponding MPD.
@@ -111,7 +113,7 @@ export interface ITimelineIndex {
    * MPD. Not doing so could lead to the RxPlayer not being able to play the
    * stream anymore.
    */
-  timeline: IIndexSegment[] | null;
+  timeline: Array<Readonly<IIndexSegment>> | null;
   /**
    * Timescale to convert a time given here into seconds.
    * This is done by this simple operation:
@@ -123,6 +125,7 @@ export interface ITimelineIndex {
 /**
  * `index` Argument for a SegmentTimeline RepresentationIndex.
  * Most of the properties here are already defined in ITimelineIndex.
+ * At least one of `timeline` and `timelineParser` must be provided.
  */
 export interface ITimelineIndexIndexArgument {
   initialization?:
@@ -147,8 +150,21 @@ export interface ITimelineIndexIndexArgument {
    */
   presentationTimeOffset?: number | undefined;
 
+  /**
+   * Returns the `<S>` elements of the `<SegmentTimeline>` so that
+   * the index can parse them lazily, when first needed.
+   * Used when `timeline` is not provided.
+   */
   timelineParser?: (() => ITNode[]) | undefined;
-  timeline?: ISegmentTimelineElement[] | undefined;
+
+  /**
+   * Already parsed `<SegmentTimeline>`, with each entry describing
+   * a segment's start time, duration and repeat count.
+   *
+   * The supplied array may be modified in place by the index.
+   * Its entries are treated as read-only.
+   */
+  timeline?: Array<Readonly<ISegmentTimelineElement>> | undefined;
 }
 
 /** Aditional context needed by a SegmentTimeline RepresentationIndex. */
@@ -400,7 +416,7 @@ export default class TimelineRepresentationIndex implements IRepresentationIndex
       this._index.timeline = this._getTimeline();
     }
     return getSegmentsFromTimeline(
-      this._index as typeof this._index & { timeline: IIndexSegment[] },
+      this._index as typeof this._index & { timeline: Array<Readonly<IIndexSegment>> },
       from,
       duration,
       this._manifestBoundsCalculator,
@@ -450,7 +466,7 @@ export default class TimelineRepresentationIndex implements IRepresentationIndex
 
     const lastReqSegInfo = getLastRequestableSegmentInfo(
       // Needed typecast for TypeScript
-      this._index as typeof this._index & { timeline: IIndexSegment[] },
+      this._index as typeof this._index & { timeline: Array<Readonly<IIndexSegment>> },
       this._manifestBoundsCalculator,
       this._scaledPeriodEnd,
     );
@@ -515,7 +531,7 @@ export default class TimelineRepresentationIndex implements IRepresentationIndex
     const scaledWantedEnd = toIndexTime(end, this._index);
     const lastReqSegInfo = getLastRequestableSegmentInfo(
       // Needed typecast for TypeScript
-      this._index as typeof this._index & { timeline: IIndexSegment[] },
+      this._index as typeof this._index & { timeline: Array<Readonly<IIndexSegment>> },
       this._manifestBoundsCalculator,
       this._scaledPeriodEnd,
     );
@@ -589,7 +605,7 @@ export default class TimelineRepresentationIndex implements IRepresentationIndex
       segment,
       // Needed typecast for TypeScript
       this._index as typeof this._index & {
-        timeline: IIndexSegment[];
+        timeline: Array<Readonly<IIndexSegment>>;
       },
       this._manifestBoundsCalculator,
       this._scaledPeriodEnd,
@@ -714,7 +730,7 @@ export default class TimelineRepresentationIndex implements IRepresentationIndex
     const segmentTimeRounding = getSegmentTimeRoundingError(this._index.timescale);
     const lastReqSegInfo = getLastRequestableSegmentInfo(
       // Needed typecast for TypeScript
-      this._index as typeof this._index & { timeline: IIndexSegment[] },
+      this._index as typeof this._index & { timeline: Array<Readonly<IIndexSegment>> },
       this._manifestBoundsCalculator,
       this._scaledPeriodEnd,
     );
@@ -860,7 +876,7 @@ export default class TimelineRepresentationIndex implements IRepresentationIndex
    * stream anymore.
    * @returns {Array.<Object>}
    */
-  private _getTimeline(): IIndexSegment[] {
+  private _getTimeline(): Array<Readonly<IIndexSegment>> {
     if (this._parseTimeline === null) {
       if (this._index.timeline !== null) {
         return this._index.timeline;
@@ -886,7 +902,7 @@ export default class TimelineRepresentationIndex implements IRepresentationIndex
     }
 
     // Construct previously parsed timeline if not already done
-    let prevTimeline: IIndexSegment[];
+    let prevTimeline: Array<Readonly<IIndexSegment>>;
     if (this._unsafelyBaseOnPreviousIndex._index.timeline === null) {
       prevTimeline = this._unsafelyBaseOnPreviousIndex._getTimeline();
       this._unsafelyBaseOnPreviousIndex._index.timeline = prevTimeline;
@@ -916,10 +932,10 @@ export default class TimelineRepresentationIndex implements IRepresentationIndex
  * @returns {number|undefined}
  */
 function updateTimelineFromEndNumber(
-  timeline: IIndexSegment[],
+  timeline: Array<Readonly<IIndexSegment>>,
   startNumber: number | undefined,
   endNumber: number | undefined,
-): IIndexSegment[] {
+): Array<Readonly<IIndexSegment>> {
   if (endNumber === undefined) {
     return timeline;
   }
@@ -959,7 +975,7 @@ export function isSegmentStillAvailable(
   segment: ISegment,
   index: {
     availabilityTimeOffset: number;
-    timeline: IIndexSegment[];
+    timeline: Array<Readonly<IIndexSegment>>;
     indexTimeOffset: number;
     timescale: number;
   },
@@ -1017,7 +1033,7 @@ export function isSegmentStillAvailable(
 export function getLastRequestableSegmentInfo(
   index: {
     availabilityTimeOffset: number;
-    timeline: IIndexSegment[];
+    timeline: Array<Readonly<IIndexSegment>>;
     timescale: number;
   },
   manifestBoundsCalculator: ManifestBoundsCalculator,

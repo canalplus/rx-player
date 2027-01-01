@@ -25,8 +25,8 @@ import { parseSElementNode } from "./parse_s_element.ts";
 
 export default function constructTimelineFromPreviousTimeline(
   newElements: ITNode[],
-  prevTimeline: IIndexSegment[],
-): IIndexSegment[] {
+  prevTimeline: ReadonlyArray<Readonly<IIndexSegment>>,
+): Array<Readonly<IIndexSegment>> {
   // Find first index in both timeline where a common segment is found.
   const commonStartInfo = findFirstCommonStartTime(prevTimeline, newElements);
   if (commonStartInfo === null) {
@@ -51,10 +51,12 @@ export default function constructTimelineFromPreviousTimeline(
   // Remove elements which are not available anymore
   const newTimeline = prevTimeline.slice(prevSegmentsIdx);
   if (repeatNumberInPrevSegments > 0) {
-    const commonEltInOldTimeline = newTimeline[0];
-    commonEltInOldTimeline.start +=
-      commonEltInOldTimeline.duration * repeatNumberInPrevSegments;
-    newTimeline[0].repeatCount -= repeatNumberInPrevSegments;
+    const firstElement = newTimeline[0];
+    newTimeline[0] = {
+      ...firstElement,
+      start: firstElement.start + firstElement.duration * repeatNumberInPrevSegments,
+      repeatCount: firstElement.repeatCount - repeatNumberInPrevSegments,
+    };
   }
 
   if (repeatNumberInNewElements > 0 && newElementsIdx !== 0) {
@@ -85,25 +87,24 @@ export default function constructTimelineFromPreviousTimeline(
     newCommonElt.repeatCount !== undefined &&
     newCommonElt.repeatCount > prevLastElement.repeatCount
   ) {
-    prevLastElement.repeatCount = newCommonElt.repeatCount;
+    newTimeline[newTimeline.length - 1] = {
+      ...prevLastElement,
+      repeatCount: newCommonElt.repeatCount,
+    };
   }
 
-  const newEltsToPush: IIndexSegment[] = [];
   const items: IParsedS[] = [];
   for (let i = lastCommonEltNewEltsIdx + 1; i < newElements.length; i++) {
     items.push(parseSElementNode(newElements[i]));
   }
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const previousItem =
-      newEltsToPush[newEltsToPush.length - 1] === undefined
-        ? prevLastElement
-        : newEltsToPush[newEltsToPush.length - 1];
+    const previousItem = newTimeline[newTimeline.length - 1];
     const nextItem = items[i + 1] === undefined ? null : items[i + 1];
     const timelineElement = convertElementToIndexSegment(item, previousItem, nextItem);
     if (timelineElement !== null) {
-      newEltsToPush.push(timelineElement);
+      newTimeline.push(timelineElement);
     }
   }
-  return newTimeline.concat(newEltsToPush);
+  return newTimeline;
 }

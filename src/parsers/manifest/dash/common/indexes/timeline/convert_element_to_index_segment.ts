@@ -32,7 +32,7 @@ import type { IIndexSegment } from "../../../../utils/index_helpers.ts";
  */
 export default function convertElementsToIndexSegment(
   item: { start?: number; repeatCount?: number; duration?: number },
-  previousItem: IIndexSegment | null,
+  previousItem: Readonly<IIndexSegment> | null,
   nextItem: { start?: number; repeatCount?: number; duration?: number } | null,
 ): IIndexSegment | null {
   let start = item.start;

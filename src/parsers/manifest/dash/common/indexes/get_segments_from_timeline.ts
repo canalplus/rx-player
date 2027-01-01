@@ -56,7 +56,7 @@ export default function getSegmentsFromTimeline(
     segmentUrlTemplate: string | null;
     startNumber?: number | undefined;
     endNumber?: number | undefined;
-    timeline: IIndexSegment[];
+    timeline: ReadonlyArray<Readonly<IIndexSegment>>;
     timescale: number;
     indexTimeOffset: number;
   },

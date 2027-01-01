@@ -28,7 +28,7 @@ import type { IIndexSegment } from "../../../../utils/index_helpers.ts";
  * @returns {Object|null}
  */
 export default function findFirstCommonStartTime(
-  prevTimeline: IIndexSegment[],
+  prevTimeline: ReadonlyArray<Readonly<IIndexSegment>>,
   newElements: ITNode[],
 ): {
   /** Index in `prevSegments` where the first common segment start is found. */
